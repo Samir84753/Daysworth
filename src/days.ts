@@ -1,11 +1,12 @@
 // Today and Journal: a page for the day's words and photos, with its money beside it.
-import { $, commit, draw, el, longDate, money, notice, openEditor, put, remove, roughly, settled, show, state, todayIso, views } from "./app";
+import { $, commit, draw, el, longDate, money, notice, openEditor, put, remove, roughly, settled, show, state, todayIso, undoable, views } from "./app";
 import { bsDate } from "./bs";
 import { addPeriods, dueUntil, type Due } from "./due";
 import { toCents, total } from "./finance";
 import { MOODS, accountOf, journalQuestion, monthView, partOf, type JournalDay, type Spend } from "./month";
 import { findEntries, monthsSoFar } from "./patterns";
 import { addPhoto, openPhoto, picture } from "./photos";
+import { again, ready, weigh, type Wish } from "./wish";
 import { reach, workTime } from "./worth";
 
 /** A thin bar for how much of an amount is used. */
@@ -54,6 +55,9 @@ function withAccount(s: Spend, account: string): Spend {
 /** Says what is wrong with the account chosen, or nothing. */
 const accountProblem = ({ kind, part, account }: Pick<Spend, "kind" | "part" | "account">) =>
   kind !== "moved" ? "" : !account ? "Choose the account the money left." : account === part ? "Choose two different accounts." : "";
+
+/** The one used last. */
+const usualAccount = () => state.data.spending.findLast((s) => s.account && !isPerson(s.account))?.account ?? state.data.accounts.find((a) => a.type !== "person")?.id ?? "";
 
 /** Also used for an entry that is not in the log yet: saving adds it. */
 function editSpend(s: Spend, isNew = false) {
@@ -142,7 +146,7 @@ export const saveTyping = () => page?.save();
 export const refreshPage = () => page?.refresh();
 
 /** The page for one day: mood, photos and words, each saved as it changes. */
-function dayPage(date: string, question: string, changed = () => {}): HTMLElement[] {
+function dayPage(date: string, question: () => string, changed = () => {}): HTMLElement[] {
   const day = dayOf(date);
   const status = el("p", { className: "quiet", role: "status" });
   const report = (ok: boolean) => {
@@ -185,7 +189,7 @@ function dayPage(date: string, question: string, changed = () => {}): HTMLElemen
     drawPhotos();
   };
 
-  const box = el("textarea", { className: "voice", value: day.text, placeholder: question, ariaLabel: `Journal for ${fullDay(date)}`, disabled: !state.writable });
+  const box = el("textarea", { className: "voice", value: day.text, placeholder: question(), ariaLabel: `Journal for ${fullDay(date)}`, disabled: !state.writable });
   let timer: number | undefined;
   const save = async () => {
     clearTimeout(timer);
@@ -205,6 +209,8 @@ function dayPage(date: string, question: string, changed = () => {}): HTMLElemen
     save: () => (timer === undefined ? undefined : save()),
     refresh: () => {
       box.value = dayOf(date).text;
+      // It can name an amount, which may have been hidden since.
+      box.placeholder = question();
       press(dayOf(date).mood);
     },
   };
@@ -255,6 +261,46 @@ function drawDue() {
   );
 }
 
+// What they slept on
+
+/** What to do about something they want. Buying it is an entry in the log, so deleting that brings the wish back. */
+export function wishActions(wish: Wish, askAgain = false) {
+  const change = async (next: Wish, said: string) => { if (await put("wishes", next)) undoable(said, () => put("wishes", wish)); };
+  const button = (text: string, onclick: () => unknown) => el("button", { type: "button", className: "plain", disabled: !state.writable, onclick }, text);
+  return el("div", { className: "actions" },
+    button("I bought it", () => put("spending", asBought(wish))),
+    ...(askAgain ? [button("Wait a week", () => { const next = again(wish, todayIso()); return change(next, `${wish.name} comes back on ${longDate(next.until)}.`); })] : []),
+    button("Let it go", () => change({ ...wish, dropped: todayIso() }, `Let go of ${wish.name}. ${money(wish.amount)} stays with you.`)));
+}
+const asBought = ({ name, amount, part }: Wish): Spend => withAccount({ id: crypto.randomUUID(), date: todayIso(), kind: "spent", name, amount, part }, usualAccount());
+
+/** What there is to weigh, a line for each. What is not known is left out. */
+function weighed(wish: Wish): string[] {
+  const { days, left, part, marked, lift, mood } = weigh(state.data, wish, new Date());
+  const work = workTime(state.data, wish.amount), costs = days && `${days.toLocaleString()} ${days === 1 ? "day" : "days"} of living`;
+  return [
+    costs && work ? `Costs ${costs} and takes ${work} to earn.` : costs ? `Costs ${costs}.` : work ? `Takes ${work} to earn.` : "",
+    left === null ? "" : left < 0 ? `Puts you ${money(-left)} over this month.` : `Leaves ${roughly(left)} for this month.`,
+    marked ? `${marked.yes || "None"} of ${marked.count} things you marked under ${part} ${marked.yes === 1 ? "was" : "were"} worth it.${marked.regrets.length ? ` ${new Intl.ListFormat("en").format(marked.regrets)} ${marked.regrets.length === 1 ? "was" : "were"} not.` : ""}` : "",
+    lift ? `Days with ${part} in them tend to feel ${lift.difference < 0 ? "worse" : "better"} than others.` : "",
+    mood === 1 || mood === 2 ? `You first wanted it on a ${MOODS[mood].toLowerCase()} day.` : "",
+  ].filter(Boolean);
+}
+
+function drawSlept() {
+  const [wish, ...more] = ready(state.data, todayIso());
+  $("#slept").hidden = !wish;
+  if (!wish) return;
+  const { slept } = weigh(state.data, wish, new Date());
+  $("#slept").replaceChildren(
+    el("h2", {}, slept ? `You slept on it for ${slept} ${slept === 1 ? "day" : "days"}` : "Do you still want it?"),
+    el("div", { className: "log" }, el("button", { type: "button", className: "entry", title: `Change ${wish.name} before logging it`, disabled: !state.writable, onclick: () => editSpend(asBought(wish), true) },
+      el("strong", {}, wish.name), el("span", { className: "amount" }, money(wish.amount)))),
+    el("ul", {}, ...weighed(wish).map((line) => el("li", {}, line))),
+    wishActions(wish, true),
+    ...(more.length ? [el("p", { className: "quiet" }, `${more.length} more after this.`)] : []));
+}
+
 // Today
 
 let shownDay = "";
@@ -291,6 +337,7 @@ function drawLookBack() {
 function drawToday() {
   drawReach();
   drawLookBack();
+  drawSlept();
   const { data, writable } = state;
   const today = new Date();
   const v = monthView(data, todayIso().slice(0, 7), today);
@@ -318,7 +365,7 @@ function drawToday() {
   if ([...part.options].some((o) => o.value === chosen)) part.value = chosen;
   const account = form.elements.namedItem("account") as HTMLSelectElement;
   // Starts on the account used last, then stays on whatever was picked.
-  const chosenAccount = account.options.length > 1 ? account.value : data.spending.findLast((s) => s.account && !isPerson(s.account))?.account ?? data.accounts.find((a) => a.type !== "person")?.id ?? "";
+  const chosenAccount = account.options.length > 1 ? account.value : usualAccount();
   account.replaceChildren(...accountOptions());
   account.value = data.accounts.some((a) => a.id === chosenAccount) ? chosenAccount : "";
   phrase();
@@ -351,7 +398,7 @@ views.today = {
     day.max = shownDay;
     day.value = shownDay;
     $("#log-status").textContent = "";
-    $("#today-day").replaceChildren(...dayPage(shownDay, journalQuestion(state.data, new Date(), money)));
+    $("#today-day").replaceChildren(...dayPage(shownDay, () => journalQuestion(state.data, new Date(), money)));
   },
   draw: drawToday,
 };
@@ -460,7 +507,7 @@ function drawJournal() {
 
 function pick(date: string) {
   picked = date;
-  const question = date === todayIso() ? journalQuestion(state.data, new Date(), money) : "What do you want to remember?";
+  const question = () => date === todayIso() ? journalQuestion(state.data, new Date(), money) : "What do you want to remember?";
   $("#journal-day").replaceChildren(...dayPage(date, question, drawJournal));
   drawJournal();
 }

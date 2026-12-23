@@ -42,6 +42,7 @@ tauri-plugin-notification = "2"
 block2 = "0.6"
 objc2 = "0.6"
 objc2-app-kit = "0.3"
-objc2-foundation = "0.3"
+objc2-foundation = { version = "0.3", features = ["objc2-core-services"] }
 objc2-local-authentication = "0.3"
+objc2-service-management = "0.3"
 objc2-user-notifications = "0.3"

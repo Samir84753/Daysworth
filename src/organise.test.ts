@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { accountBalance, debtOwed, emptyData, goalSaved, type Data, type Goal } from "./finance.ts";
 import type { Spend } from "./month.ts";
-import { apply, isDate, organise, readAnswer, readIdeas, sameAsBefore, type Change } from "./organise.ts";
+import { apply, isDate, organise, readAnswer, readIdeas, atOnce, type Change } from "./organise.ts";
 
 const today = "2026-12-23";
 const data: Data = {
@@ -121,14 +121,36 @@ test("something logged before is filed at once, and anything else is left to the
     expenses: [{ id: "e", name: "Eating out", amount: 1, per: "month", bill: false }],
     spending: [{ id: "1", date: "2026-12-01", kind: "spent", name: "Milk tea", amount: 25, part: "e", account: "c" }],
   };
-  const quick = (text: string) => { const s = sameAsBefore(text, data, "2026-12-23")?.after as Spend | undefined; return s && [s.name, s.amount, s.part, s.account, s.date]; };
+  const quick = (text: string) => { const now = atOnce(text, data, "2026-12-23"); assert.ok(!now || now.sure); const s = now?.change.after as Spend | undefined; return s && [s.name, s.amount, s.part, s.account, s.date]; };
   const tea = (amount: number, account = "c") => ["Milk tea", amount, "e", account, "2026-12-23"];
   assert.deepEqual(quick("milk tea 20"), tea(20));
   assert.deepEqual(quick("20 for milk tea"), tea(20));
   assert.deepEqual(quick("spent rs 1,020.5 on Milk Tea from my bank"), tea(1_020.5, "b"));
   assert.deepEqual(quick("Rs.30 milk tea"), tea(30));
   assert.deepEqual(quick("milk tea 2k"), tea(2_000));
-  for (const other of ["milk tea", "20", "coffee 20", "milk tea 20 yesterday", "20 for milk tea and 30 for bread", "milk tea 20 from Visa", "what if milk tea 20", "milk tea 0"]) {
+  for (const other of ["milk tea", "20", "milk tea 20 yesterday", "20 for milk tea and 30 for bread", "milk tea 20 from Visa", "what if milk tea 20", "milk tea 0"]) {
     assert.equal(quick(other), undefined, other);
   }
+});
+
+test("files a new purchase at once as a guess, and leaves everything less plain to the AI", () => {
+  const nepal: Data = {
+    ...data, currency: "NPR", expenses: [...data.expenses, { id: "rent", name: "Rent", amount: 900, per: "month", bill: true }],
+    accounts: [...data.accounts, { id: "w", name: "Phone wallet", type: "bank", opening: 5 }, { id: "ram", name: "Ram", type: "person", opening: 0 }],
+  };
+  const guess = (text: string, on = nepal) => { const g = atOnce(text, on, today); assert.ok(!g?.sure); const s = g?.change.after as Spend | undefined; return s && [s.name, s.amount, s.part, s.kind, s.date]; };
+  const spent = (name: string, amount: number, part: string | null = null) => [name, amount, part, "spent", today];
+  assert.deepEqual(guess("160 for momo"), spent("Momo", 160));
+  assert.deepEqual(guess("milk and bread 300"), spent("Milk and bread", 300));
+  assert.deepEqual(guess("Rs 1,200 phone case"), spent("Phone case", 1200));
+  assert.deepEqual(guess("bought birthday cake 1.5k"), spent("Birthday cake", 1500));
+  assert.deepEqual(guess("rent 900"), spent("Rent", 900, "rent"));
+  assert.deepEqual(guess("eating out 40 from wallet"), spent("Eating out", 40, "out"));
+  assert.equal((atOnce("taxi 40 from wallet", nepal, today)!.change.after as Spend).account, "cash");
+  for (const other of [
+    "Ram 500", "lent sita 500", "500 from mum", "got 500", "salary 3000", "trip 200", "phone wallet 500", "bank 52000", "groceries budget 16000", "lunch with sita 500", "momo 160 yesterday",
+    "2 coffees 300", "20 usd for tea", "$20 for tea", "€20 for tea", "can i afford shoes 3000", "momo 160?", "netflix 500 a month", "moved 500", "mood 4", "gym every month 900", "momo 0", "split dinner 900",
+  ]) assert.equal(guess(other), undefined, other);
+  assert.deepEqual(guess("$20 for juice", { ...data, currency: "USD" }), spent("Juice", 20));
+  assert.equal(guess("coffee 20", { ...emptyData }), undefined, "while setting up");
 });

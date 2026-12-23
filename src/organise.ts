@@ -2,7 +2,8 @@
 import type { WhatIf } from "./ahead.ts";
 import { anyDate } from "./bs.ts";
 import { openingFor, owedFor, savedFor, type Account, type Asset, type Data, type Debt, type Expense, type Flow, type Goal } from "./finance.ts";
-import { partOf, type JournalDay, type Spend } from "./month.ts";
+import type { JournalDay, Spend } from "./month.ts";
+import { open, sleepUntil, type Wish } from "./wish.ts";
 
 export const ORGANISE_PROMPT = `You also keep the user's records, so they never have to fill in forms. When a message tells you about money spent, received, moved or set aside, or about an account, card, income, bill, budget, debt, goal or something they own, or how a day went, record it. After your reply, add a block that starts with a line holding only \`\`\`changes and ends with a line holding only \`\`\`, with one JSON object on each line:
 {"do":"log","kind":"spent","date":"YYYY-MM-DD","name":"Lunch","amount":450,"part":"Eating out","account":"Phone wallet"}
@@ -15,6 +16,7 @@ export const ORGANISE_PROMPT = `You also keep the user's records, so they never 
 {"do":"asset","name":"Fixed deposit","amount":250000}
 {"do":"journal","date":"YYYY-MM-DD","mood":4,"text":"their own words"}
 {"do":"whatif","name":"Motorbike","way":"out","amount":300000,"every":"once","date":"YYYY-MM-DD"}
+{"do":"wish","name":"Headphones","amount":12000,"part":"Fun"}
 What the fields mean:
 - log is money that has already moved. kind is "spent", "received", "saved" (set aside for a goal) or "moved" (between two of their own accounts, such as paying off a card or taking out cash). part is the exact name of the expense, debt, income or goal it belongs to, or for "moved" the account it went to. Leave part out when nothing in the plan fits. account is the exact name of the account it left, or arrived in for "received". Leave account out when they did not say: the app then uses their usual one and shows it, so do not ask which account it was. Add "worth":"yes" or "worth":"no" only when they say so.
 - account type is "bank", "credit" or "cash". balance is what is in it now, with everything else in this message counted; for a credit card, what is owed, as a positive number.
@@ -22,6 +24,7 @@ What the fields mean:
 - bill is a fixed regular cost. budget is an amount they allow for day-to-day spending. per is "week", "fortnight", "month" or "year". next is when it is due next, only when they said so.
 - mood is 1 rough, 2 low, 3 okay, 4 good, 5 great. Use journal only when they tell you about their day or feelings or ask you to write something down, not for a plain purchase.
 - whatif is for questions such as "what if I buy a bike in March" or "can I afford it". It records nothing: the app draws their money with and without it, and works out the result, under your reply. So do not work out balances yourself: reply in two to four short sentences on whether it fits their plan and the one thing most worth weighing. way is "out" or "in", every is "once", "week", "fortnight", "month" or "year", date is the first day it happens and until the last, if there is one. When they give no date, use the first of next month. A loan is two lines: the amount "in" once, and its payment "out" every month until the last one. Giving up a bill is its amount "in" every month. To change an earlier idea, use the same name. If no amount is known, ask for it.
+- wish is for something they want, are tempted by or are thinking of buying, and have not bought: "I want headphones for 12,000". The app lets them sleep on it for a few days, then brings it back with what it would cost them and how similar purchases turned out. So do not argue for or against it: say in one short sentence that they can sleep on it. part is the day-to-day spending it would come under. Add "until":"YYYY-MM-DD" only when they say when to ask again. When they decide against one, write {"do":"wish","name":"Headphones","dropped":true}. When they buy one that is under wishes, log it as spent under exactly the same name and write no wish line. A question such as "can I afford it" is a whatif, not a wish.
 To correct a log entry, write a log line with its "ref" from spendingLast90Days and only the fields that change. To correct anything else, use its exact name and only the fields that change, with "newName" to rename it. To remove something, write {"do":"delete","ref":12} or {"do":"delete","what":"bill","name":"Gym"}.
 Rules:
 - Record only what the user said or clearly meant, once. Never invent an amount, and never record again what is already in the records. A question or an idea is not a change.
@@ -35,7 +38,7 @@ Rules:
 - When you only record, reply in one or two short sentences. The app lists the changes under your reply, so do not repeat them. The app does the saving, and corrections and removals wait for the user's click, so never say that they are done.
 - Never mention this block, JSON or refs.`;
 
-export type List = "accounts" | "income" | "expenses" | "assets" | "debts" | "goals" | "spending" | "journal";
+export type List = "accounts" | "income" | "expenses" | "assets" | "debts" | "goals" | "wishes" | "spending" | "journal";
 type Item = { id: string; name: string } | JournalDay;
 /** One record before and after. No before: it is new. No after: it goes. A journal day's id is its date. */
 export interface Change { list: List; id: string; before?: Item; after?: Item }
@@ -80,27 +83,49 @@ export function readIdeas(lines: unknown[], today: string): { ideas: WhatIf[]; r
   return { ideas, rest: lines.filter((line) => !isIdea(line)) };
 }
 
+/** Words that make a short line more than a plain purchase: other people, other days, other kinds of money, or a question. */
+const NOT_A_PURCHASE = new RegExp(`\\b(${[
+  "from|to|into|in|with|via|using|per|every|each|month|months|monthly|weekly|yearly|week|year|day|days|yesterday|tomorrow|last|next|ago|sunday|monday|tuesday|wednesday|thursday|friday|saturday",
+  "got|get|received|earned|earn|salary|wage|wages|income|bonus|lent|lend|gave|give|borrowed|borrow|owe|owes|owed|back|returned|refund|refunded|loan|emi|debt|save|saved|saving|savings|move|moved|transfer|transferred|sent|send|withdrew|withdraw|deposit|deposited|invested|sold|sell",
+  "balance|budget|bill|goal|target|bank|cash|wallet|card|account|have|has|had|is|was|will|would|if|what|can|could|should|how|why|when|split|share|shared|half|no|not|instead|actually|change|delete|remove|wrong|dollars?|euros?|pounds?|friend|me|my|i|we|for|on|paid|pay|spent|spend|bought|buy|buying|want|wants|wish|need|like|love|tempted|thinking|think|maybe|mood|feel|felt",
+].join("|")})\\b`, "i");
+const codes = new Set(Intl.supportedValuesOf("currency"));
+const symbolOf = (currency: string) => new Intl.NumberFormat("en", { style: "currency", currency, currencyDisplay: "narrowSymbol" }).formatToParts(1).find((p) => p.type === "currency")!.value;
+
+/** Whether "what" can only be a thing they bought. When in doubt it is not, and the AI reads the message first. */
+function isPurchase(text: string, what: string, data: Data) {
+  const { accounts, income, expenses, goals, assets, currency } = data;
+  if (![accounts, income, expenses].some((list) => list.length)) return false;
+  const other = text.match(/[$€£₹¥]/)?.[0];
+  return /^\p{L}[\p{L}\p{M}'’ -]*$/u.test(what) && what.split(/\s+/).length <= 4 && !NOT_A_PURCHASE.test(what)
+    && (!other || other === symbolOf(currency)) && !what.split(/\s+/).some((word) => codes.has(word.toUpperCase()))
+    // "savings 500" is about the savings account, "phone case 500" is not about the phone wallet.
+    && ![...accounts, ...income, ...goals, ...assets].some((e) => what.toLowerCase().split(/\s+/).every((word) => e.name.toLowerCase().split(/\s+/).includes(word)));
+}
+
 /**
- * "tea 20", "20 for tea", "20 rs on tea from cash": filed at once, without the AI, when the same thing was logged before.
- * Anything that is not exactly that is left to the AI.
+ * "tea 20", "20 for tea", "20 rs on tea from cash": filed at once, without waiting for the AI. "sure" when the same thing was logged
+ * before. Otherwise it is a guess, which the AI's own reading takes the place of. Anything that is not exactly that is left to the AI.
  */
-export function sameAsBefore(text: string, data: Data, today: string): Change | null {
+export function atOnce(text: string, data: Data, today: string): { change: Change; sure: boolean } | null {
   const coin = `(?:rs\\.?|nrs\\.?|rupees|[$€£₹]|${data.currency})?`, number = "(\\d[\\d,]*(?:\\.\\d+)?)(k?)";
   const first = new RegExp(`^(?:spent |paid )?${coin}\\s*${number}\\s*${coin}\\s+(?:on |for )?(.+)$`, "i").exec(text.trim());
-  const last = first ? null : new RegExp(`^(.+?)\\s+${coin}\\s*${number}\\s*${coin}$`, "i").exec(text.trim());
-  const found = first ? { amount: first[1], k: first[2], what: first[3] } : last && { amount: last[2], k: last[3], what: last[1] };
+  const last = first ? null : new RegExp(`^(?:bought |paid for |spent on )?(.+?)\\s+${coin}\\s*${number}\\s*${coin}(\\s+(?:from|with|using)\\s.+)?$`, "i").exec(text.trim());
+  const found = first ? { amount: first[1], k: first[2], what: first[3] } : last && { amount: last[2], k: last[3], what: last[1] + (last[4] ?? "") };
   if (!found) return null;
   const amount = Number(found.amount.replaceAll(",", "")) * (found.k ? 1000 : 1);
   const [, what, account] = /^(.+?)\s+(?:from|with|using)\s+(?:my\s+)?(.+)$/i.exec(found.what) ?? [null, found.what];
   const before = data.spending.findLast((s) => s.kind === "spent" && same(s.name, what));
-  if (!before || (account && !data.accounts.some((a) => same(a.name, account)))) return null;
-  const part = [...data.expenses, ...data.debts].some((e) => e.id === before.part) ? partOf(data, before) : undefined;
-  return organise([{ do: "log", kind: "spent", name: before.name, amount, part, account }], data, data, today).changes[0] ?? null;
+  if ((account && !data.accounts.some((a) => same(a.name, account))) || (!before && !isPurchase(text, what, data))) return null;
+  const plan = [...data.expenses, ...data.debts].find((e) => (before ? e.id === before.part : same(e.name, what)));
+  const name = before?.name ?? what[0].toUpperCase() + what.slice(1);
+  const [change] = organise([{ do: "log", kind: "spent", name, amount, part: plan?.name, account }], data, data, today).changes;
+  return change ? { change, sure: Boolean(before) } : null;
 }
 
 const MAX = 1e12;
 const PERS = ["week", "fortnight", "month", "year"];
-const PLAN: Record<string, List> = { account: "accounts", income: "income", bill: "expenses", budget: "expenses", debt: "debts", goal: "goals", asset: "assets" };
+const PLAN: Record<string, List> = { account: "accounts", income: "income", bill: "expenses", budget: "expenses", debt: "debts", goal: "goals", asset: "assets", wish: "wishes" };
 
 export const isDate = (v: unknown): v is string => typeof v === "string" && /^\d{4}-\d\d-\d\d$/.test(v) && !Number.isNaN(Date.parse(v)) && new Date(v).toISOString().startsWith(v);
 const same = (a: string, b: unknown) => typeof b === "string" && a.trim().toLowerCase() === b.trim().toLowerCase();
@@ -160,6 +185,8 @@ function read(line: unknown, data: Data, asked: Data, today: string): Change {
     if (typeof name !== "string" || !name.trim()) throw "An entry without a name was left out.";
     return name.trim().slice(0, 160);
   };
+  // A wish that was bought or let go is over: the same name again is a new one.
+  const known = (list: List) => (data[list] as { id: string; name: string }[]).find((e) => same(e.name, v.name) && (list !== "wishes" || open(data, e as Wish)));
   const byRef = () => {
     const id = asked.spending[v.ref as number]?.id;
     const found = data.spending.find((s) => s.id === id);
@@ -173,7 +200,7 @@ function read(line: unknown, data: Data, asked: Data, today: string): Change {
       return { list: "spending", id: before.id, before };
     }
     const list = PLAN[String(v.what)];
-    const before = list && (data[list] as { id: string; name: string }[]).find((e) => same(e.name, v.name));
+    const before = list && known(list);
     if (!before) throw `${label} was not found, so it was not removed.`;
     return { list, id: before.id, before };
   }
@@ -192,7 +219,7 @@ function read(line: unknown, data: Data, asked: Data, today: string): Change {
 
   const list = PLAN[String(v.do)];
   if (!list) throw "One line could not be read, so it was left out.";
-  const old = (data[list] as { id: string; name: string }[]).find((e) => same(e.name, v.name));
+  const old = known(list);
   const base = { ...old, id: old?.id ?? crypto.randomUUID(), name: called(old?.name) };
   const next = given("next") ? { next: date("next", undefined, "its due date is not a date") } : {};
   const flow = (e?: Flow) => ({
@@ -209,6 +236,18 @@ function read(line: unknown, data: Data, asked: Data, today: string): Change {
       }
       case "income": return { ...base, ...flow(old as Flow) };
       case "expenses": return { ...base, ...flow(old as Expense), bill: v.do === "bill" };
+      case "wishes": {
+        const w = old as Wish | undefined;
+        if (v.dropped === true) {
+          if (!w) throw `${label} was not found among the things you want.`;
+          return { ...w, dropped: today };
+        }
+        const amount = number("amount", w?.amount, "its price is missing", 0.01);
+        return {
+          ...base, amount, part: given("part") ? data.expenses.find((e) => same(e.name, v.part))?.id ?? null : w?.part ?? null, date: w?.date ?? today,
+          until: given("until") ? date("until", undefined, "the day to ask again is not a date") : w?.until ?? sleepUntil(data, amount, today),
+        };
+      }
       case "assets": return { ...base, amount: number("amount", (old as Asset)?.amount, "its value is missing") };
       case "debts": {
         const d = old as Debt | undefined;

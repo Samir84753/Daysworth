@@ -1,8 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
-import { $, notice, show, state, views } from "./app";
+import { $, amountsHidden, draw, hideAmounts, notice, show, state, views } from "./app";
 import { openChat } from "./chat";
-import { setUpJournal, setUpLogForm } from "./days";
-import { remind, setUpDesk } from "./desk";
+import { refreshPage, saveTyping, setUpJournal, setUpLogForm } from "./days";
+import { backUpToday, readPhone, remind, setUpDesk } from "./desk";
 import type { Data } from "./finance";
 import "./future";
 import "./overview";
@@ -34,6 +34,8 @@ async function open(): Promise<boolean> {
   openChat();
   show(kept ? "today" : "welcome");
   remind();
+  backUpToday();
+  readPhone();
   useQuickKeys();
   return true;
 }
@@ -50,11 +52,32 @@ views.locked = {
   draw() {},
 };
 
+const eye = $("#eye");
+function drawEye() {
+  const label = `${amountsHidden() ? "Show" : "Hide"} amounts (${navigator.userAgent.includes("Mac") ? "Command Shift H" : "Ctrl Shift H"})`;
+  Object.assign(eye, { title: label, ariaLabel: label });
+}
+async function toggleAmounts() {
+  await saveTyping();
+  hideAmounts(!amountsHidden());
+  drawEye();
+  refreshPage();
+  draw();
+}
+eye.onclick = toggleAmounts;
+drawEye();
+
 window.addEventListener("keydown", (e) => {
-  if (e.key !== "f" || !(e.metaKey || e.ctrlKey) || !state.writable || !$("#welcome").hidden) return;
-  e.preventDefault();
-  show("journal");
-  $("#search").focus();
+  const key = e.key.toLowerCase();
+  if (!(e.metaKey || e.ctrlKey) || !state.writable || !$("#welcome").hidden) return;
+  if (key === "h" && e.shiftKey) {
+    e.preventDefault();
+    toggleAmounts();
+  } else if (key === "f" && !e.shiftKey) {
+    e.preventDefault();
+    show("journal");
+    $("#search").focus();
+  }
 });
 
 setUpDesk(unlock);

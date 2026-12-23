@@ -1,0 +1,123 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- The iPhone shortcut, before it is signed. FOLDER is where it saves, as a path inside iCloud, and NAME is what that is called. -->
+<plist version="1.0">
+<dict>
+  <key>WFWorkflowClientVersion</key><string>2605.0.5</string>
+  <key>WFWorkflowMinimumClientVersion</key><integer>900</integer>
+  <key>WFWorkflowMinimumClientVersionString</key><string>900</string>
+  <key>WFWorkflowIcon</key>
+  <dict><key>WFWorkflowIconStartColor</key><integer>463140863</integer><key>WFWorkflowIconGlyphNumber</key><integer>59493</integer></dict>
+  <key>WFWorkflowImportQuestions</key><array/>
+  <key>WFWorkflowTypes</key><array><string>ActionExtension</string></array>
+  <key>WFWorkflowInputContentItemClasses</key><array><string>WFImageContentItem</string><string>WFStringContentItem</string></array>
+  <key>WFWorkflowOutputContentItemClasses</key><array/>
+  <key>WFWorkflowHasShortcutInputVariables</key><true/>
+  <key>WFWorkflowActions</key>
+  <array>
+    <!-- Something shared from another app is saved as it is. -->
+    <dict>
+      <key>WFWorkflowActionIdentifier</key><string>is.workflow.actions.conditional</string>
+      <key>WFWorkflowActionParameters</key>
+      <dict>
+        <key>GroupingIdentifier</key><string>5B1E3C0A-7F0B-4C55-9C39-0A6D1E2F3A01</string>
+        <key>WFControlFlowMode</key><integer>0</integer>
+        <key>WFCondition</key><integer>100</integer>
+        <key>WFInput</key>
+        <dict>
+          <key>Type</key><string>Variable</string>
+          <key>Variable</key>
+          <dict><key>Value</key><dict><key>Type</key><string>ExtensionInput</string></dict><key>WFSerializationType</key><string>WFTextTokenAttachment</string></dict>
+        </dict>
+      </dict>
+    </dict>
+    <dict>
+      <key>WFWorkflowActionIdentifier</key><string>is.workflow.actions.documentpicker.save</string>
+      <key>WFWorkflowActionParameters</key>
+      <dict>
+        <key>WFInput</key><dict><key>Value</key><dict><key>Type</key><string>ExtensionInput</string></dict><key>WFSerializationType</key><string>WFTextTokenAttachment</string></dict>
+        <key>WFAskWhereToSave</key><false/>
+        <key>WFFolder</key>
+        <dict>
+          <key>displayName</key><string>NAME</string>
+          <key>filename</key><string>NAME</string>
+          <key>fileLocation</key>
+          <dict>
+            <key>WFFileLocationType</key><string>iCloud</string>
+            <key>fileProviderDomainID</key><string>com.apple.CloudDocs.iCloudDriveFileProvider</string>
+            <key>relativeSubpath</key><string>FOLDER</string>
+          </dict>
+        </dict>
+      </dict>
+    </dict>
+    <!-- Opened by itself, or by Siri, it asks for a line and saves that under the time it was written. -->
+    <dict>
+      <key>WFWorkflowActionIdentifier</key><string>is.workflow.actions.conditional</string>
+      <key>WFWorkflowActionParameters</key>
+      <dict><key>GroupingIdentifier</key><string>5B1E3C0A-7F0B-4C55-9C39-0A6D1E2F3A01</string><key>WFControlFlowMode</key><integer>1</integer></dict>
+    </dict>
+    <dict>
+      <key>WFWorkflowActionIdentifier</key><string>is.workflow.actions.ask</string>
+      <key>WFWorkflowActionParameters</key>
+      <dict>
+        <key>UUID</key><string>5B1E3C0A-7F0B-4C55-9C39-0A6D1E2F3A02</string>
+        <key>WFAskActionPrompt</key><string>What happened?</string>
+        <key>WFInputType</key><string>Text</string>
+      </dict>
+    </dict>
+    <dict>
+      <key>WFWorkflowActionIdentifier</key><string>is.workflow.actions.documentpicker.save</string>
+      <key>WFWorkflowActionParameters</key>
+      <dict>
+        <key>WFInput</key>
+        <dict>
+          <key>Value</key>
+          <dict><key>OutputName</key><string>Ask for Input</string><key>OutputUUID</key><string>5B1E3C0A-7F0B-4C55-9C39-0A6D1E2F3A02</string><key>Type</key><string>ActionOutput</string></dict>
+          <key>WFSerializationType</key><string>WFTextTokenAttachment</string>
+        </dict>
+        <key>WFAskWhereToSave</key><false/>
+        <key>WFFolder</key>
+        <dict>
+          <key>displayName</key><string>NAME</string>
+          <key>filename</key><string>NAME</string>
+          <key>fileLocation</key>
+          <dict>
+            <key>WFFileLocationType</key><string>iCloud</string>
+            <key>fileProviderDomainID</key><string>com.apple.CloudDocs.iCloudDriveFileProvider</string>
+            <key>relativeSubpath</key><string>FOLDER</string>
+          </dict>
+        </dict>
+        <key>WFFileDestinationPath</key>
+        <dict>
+          <key>Value</key>
+          <dict>
+            <key>string</key><string>&#xFFFC;.txt</string>
+            <key>attachmentsByRange</key>
+            <dict>
+              <key>{0, 1}</key>
+              <dict>
+                <key>Type</key><string>CurrentDate</string>
+                <key>Aggrandizements</key>
+                <array>
+                  <dict>
+                    <key>Type</key><string>WFDateFormatVariableAggrandizement</string>
+                    <key>WFDateFormatStyle</key><string>Custom</string>
+                    <key>WFDateFormat</key><string>yyyy-MM-dd HH.mm.ss</string>
+                    <key>WFISO8601IncludeTime</key><false/>
+                  </dict>
+                </array>
+              </dict>
+            </dict>
+          </dict>
+          <key>WFSerializationType</key><string>WFTextTokenString</string>
+        </dict>
+      </dict>
+    </dict>
+    <dict>
+      <key>WFWorkflowActionIdentifier</key><string>is.workflow.actions.conditional</string>
+      <key>WFWorkflowActionParameters</key>
+      <dict><key>GroupingIdentifier</key><string>5B1E3C0A-7F0B-4C55-9C39-0A6D1E2F3A01</string><key>WFControlFlowMode</key><integer>2</integer></dict>
+    </dict>
+  </array>
+</dict>
+</plist>

@@ -13,14 +13,35 @@ export function el<K extends keyof HTMLElementTagNameMap>(
 
 export const state = { data: structuredClone(emptyData), writable: false };
 
-const format = (n: number, digits?: number) =>
-  new Intl.NumberFormat(undefined, {
-    style: "currency", currency: state.data.currency, currencyDisplay: "narrowSymbol", maximumFractionDigits: digits,
-  }).format(n);
+// Amounts out of sight, for when someone else can see the screen. Kept until they are shown again.
+const root = document.documentElement;
+export const amountsHidden = () => root.classList.contains("amounts-hidden");
+export function hideAmounts(hide: boolean) {
+  root.classList.toggle("amounts-hidden", hide);
+  localStorage.setItem("amounts-hidden", hide ? "yes" : "");
+}
+hideAmounts(localStorage.getItem("amounts-hidden") === "yes");
+
+/** Writes real amounts into something that is blurred as a whole while they are hidden, so they are right once it is not. */
+export function inFull<T>(make: () => T): T {
+  const hidden = amountsHidden();
+  root.classList.remove("amounts-hidden");
+  try {
+    return make();
+  } finally {
+    root.classList.toggle("amounts-hidden", hidden);
+  }
+}
+
+/** Every amount on screen goes through here. Hidden, only the currency is left, not even whether it is below zero. */
+export function format(n: number, options: Intl.NumberFormatOptions = {}) {
+  const text = new Intl.NumberFormat(undefined, { style: "currency", currency: state.data.currency, currencyDisplay: "narrowSymbol", ...options }).format(amountsHidden() ? 0 : n);
+  return amountsHidden() ? text.replace(/\p{Nd}[\p{Nd}.,]*/u, "\u2022\u2022\u2022") : text;
+}
 /** Exact, but without ".00" on whole amounts. */
-export const money = (n: number) => format(n, Number.isInteger(n) ? 0 : undefined);
+export const money = (n: number) => format(n, Number.isInteger(n) ? { maximumFractionDigits: 0 } : {});
 /** For headlines: rounded down, so it never promises more than there is. */
-export const roughly = (n: number) => format(Math.floor(n), 0);
+export const roughly = (n: number) => format(Math.floor(n), { maximumFractionDigits: 0 });
 
 export const longDate = (iso: string, options: Intl.DateTimeFormatOptions = { weekday: "long", month: "long", day: "numeric" }) => {
   const [y, m, d] = iso.split("-").map(Number);
@@ -91,7 +112,7 @@ export function commit(change: (data: Data) => Data, redraw = true): Promise<boo
 /** Resolves once every change made so far is on disk. */
 export const settled = () => queue;
 
-type List = "accounts" | "income" | "expenses" | "assets" | "debts" | "goals" | "spending";
+type List = "accounts" | "income" | "expenses" | "assets" | "debts" | "goals" | "wishes" | "spending";
 
 /** Adds the entry, or replaces the one with the same id. */
 export function put(list: List, entry: { id: string }) {
@@ -102,18 +123,20 @@ export function put(list: List, entry: { id: string }) {
   });
 }
 
+/** Says what was just done, with a way back. */
+export function undoable(text: string, back: () => Promise<boolean>) {
+  const undo = el("button", { type: "button" }, "Undo");
+  undo.onclick = async () => { if (await back()) $("#undo").replaceChildren(); };
+  $("#undo").replaceChildren(`${text} `, undo);
+}
+
 export async function remove(list: List, id: string) {
   const entries = state.data[list] as { id: string; name: string }[];
   const index = entries.findIndex((e) => e.id === id);
   const entry = entries[index];
   const drop = (data: Data) => ({ ...data, [list]: (data[list] as { id: string }[]).filter((e) => e.id !== id) });
   if (!(await commit(drop))) return false;
-  const undo = el("button", { type: "button" }, "Undo");
-  undo.onclick = async () => {
-    const back = (data: Data) => ({ ...data, [list]: (data[list] as object[]).toSpliced(index, 0, entry) as never });
-    if (await commit(back)) $("#undo").replaceChildren();
-  };
-  $("#undo").replaceChildren(`Deleted ${entry.name}. `, undo);
+  undoable(`Deleted ${entry.name}.`, () => commit((data) => ({ ...data, [list]: (data[list] as object[]).toSpliced(index, 0, entry) as never })));
   return true;
 }
 

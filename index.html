@@ -36,7 +36,7 @@
         </button>
       </nav>
       <section aria-label="Accounts">
-        <h2>Accounts</h2>
+        <div class="heading"><h2>Accounts</h2><button type="button" id="eye" class="plain"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1.600 8S4 3.700 8 3.700 14.400 8 14.400 8 12 12.300 8 12.300 1.600 8 1.600 8z"/><circle cx="8" cy="8" r="1.900"/><path class="slash" d="m3 13.300 10-10.600"/></svg></button></div>
         <div id="account-list"></div>
       </section>
       <section id="people" aria-label="People" hidden>
@@ -55,6 +55,7 @@
           <section id="reach" aria-label="How long your money would last" hidden></section>
           <section id="look-back" aria-label="Last month" hidden></section>
           <section id="left" aria-live="polite"></section>
+          <section id="slept" aria-label="Something you slept on" hidden></section>
           <section id="today-chat" aria-label="Chat"></section>
           <section id="due" aria-label="Bills and income due" hidden></section>
           <details>
@@ -161,6 +162,12 @@
           </section>
           <p class="quiet">Uses your plan as it is today: bills and income on their dates, and day-to-day spending at your pace of the last 90 days. Prices and pay are assumed to stay the same.</p>
         </div>
+        <section id="wishes" aria-label="Sleeping on it">
+          <h2>Sleeping on it</h2>
+          <ul id="wish-list"></ul>
+          <p id="wish-tally"></p>
+          <p class="quiet">Tell the chat what you are tempted by, such as: I want headphones for 12,000. It comes back on Today after a few days, with what it would cost you and how similar things turned out. <button type="button" id="wish-chat" class="plain">Sleep on something</button></p>
+        </section>
       </section>
 
       <section id="journal" aria-label="Journal" hidden>
@@ -276,18 +283,29 @@
           <label>Hours worked a week <input name="workHours" type="number" min="1" max="112" step="any" required aria-describedby="hours-help" /></label>
           <p id="hours-help" class="quiet">Used to say how long a price takes you to earn.</p>
           <label>Nepali dates <span><input name="bikramSambat" type="checkbox" /> Show Bikram Sambat dates beside the others</span></label>
-          <label>Bill reminders <span><input name="remind" type="checkbox" /> The day before a bill is due, and on the day</span></label>
+          <label>Reminders <span><input name="remind" type="checkbox" /> The day before a bill is due, on the day, and when something you slept on comes back</span></label>
           <p id="remind-help" class="quiet bad" hidden></p>
+          <label id="login-row">At login <span><input name="atLogin" type="checkbox" aria-describedby="login-help" /> Open Daysworth in the menu bar</span></label>
+          <p id="login-help" class="quiet">Quick add and reminders only work while Daysworth is running. No window opens until you want it.</p>
           <label id="lock-row">Lock <span><input name="lock" type="checkbox" aria-describedby="lock-help" /> Ask for Touch ID or your password</span></label>
           <p id="lock-help" class="quiet">Asks on opening, and after five minutes behind other apps. It keeps people out of the app. The file on disk is not encrypted.</p>
-          <div class="row"><span>Backup</span><div class="actions"><button type="button" id="back-up">Back up to a file</button><button type="button" id="restore">Restore from a backup</button></div></div>
+          <div class="row"><span>From your phone</span><div class="actions"><button type="button" id="pick-phone"></button><button type="button" id="phone-shortcut">Make the iPhone shortcut</button><button type="button" id="stop-phone" class="plain">Stop</button></div></div>
+          <p id="phone-help" class="quiet"></p>
+          <div class="row"><span>Daily backup</span><div class="actions"><button type="button" id="pick-folder"></button><button type="button" id="stop-copies" class="plain">Stop</button></div></div>
+          <p id="copies-help" class="quiet"></p>
+          <div class="row"><span>Backup now</span><div class="actions"><button type="button" id="back-up">Back up to a file</button><button type="button" id="restore">Restore from a backup</button></div></div>
           <p class="quiet">One file with everything in it, photos too. It is not encrypted, so keep it somewhere safe. Restoring replaces what is here, and keeps a copy of it first.</p>
+          <div id="examples" hidden>
+            <div class="row"><span>Example data</span><div class="actions"><button type="button" id="clear-examples">Save a copy and clear it</button></div></div>
+            <p id="examples-help" class="quiet"></p>
+          </div>
           <p id="app-status" class="quiet" role="status"></p>
         </form>
       </section>
     </main>
 
     <div id="undo" role="status"></div>
+    <div id="drop" hidden><p>Drop a receipt or a bank statement</p></div>
 
     <dialog id="photo" aria-label="Photo">
       <img alt="" />

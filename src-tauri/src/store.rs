@@ -83,6 +83,18 @@ pub fn back_up(file: &Path, photos: &Path, to: &Path) -> Result<(), String> {
     write(to, &serde_json::to_vec(&all).map_err(|e| e.to_string())?)
 }
 
+/// The day's copy, in a folder the user chose. Named after the weekday, so a week of them is kept and none has to be deleted.
+pub fn back_up_daily(file: &Path, photos: &Path, folder: &Path, weekday: &str) -> Result<(), String> {
+    if weekday.is_empty() || !weekday.bytes().all(|b| b.is_ascii_alphabetic()) {
+        return Err("That is not a day of the week.".into());
+    }
+    // Checked first: a missing folder, such as one on a disk that is not plugged in, is not made anew somewhere else.
+    if !folder.is_dir() {
+        return Err(format!("The folder {} is not there.", folder.display()));
+    }
+    back_up(file, photos, &folder.join(format!("Daysworth {weekday}.daysworth")))
+}
+
 /// Puts a backup in place of what is here. What was here stays beside it as finances.before-restore.json.
 pub fn restore(from: &Path, file: &Path, photos: &Path) -> Result<(), String> {
     let wrong = || "That file is not a Daysworth backup.".to_string();
@@ -162,6 +174,21 @@ mod tests {
         assert_eq!(load(&other), Ok(Some(data)));
         assert_eq!(photo(&other_photos, &name).unwrap(), jpeg);
         assert_eq!(load(&other.with_file_name("finances.before-restore.json")), Ok(Some(json!({"old": true}))));
+
+        // The daily copy: one file for each weekday, and nothing where the folder is gone.
+        let folder = dir.join("daily");
+        assert!(back_up_daily(&file, &photos, &folder, "Monday").unwrap_err().contains("is not there") && !folder.exists());
+        fs::create_dir(&folder).unwrap();
+        for day in ["Monday", "Tuesday", "Monday"] {
+            back_up_daily(&file, &photos, &folder, day).unwrap();
+        }
+        assert!(back_up_daily(&file, &photos, &folder, "../x").is_err());
+        assert_eq!(fs::read_dir(&folder).unwrap().count(), 2);
+        restore(&folder.join("Daysworth Monday.daysworth"), &other, &other_photos).unwrap();
+        // A damaged file never takes the place of a good copy.
+        fs::write(&file, "{ half").unwrap();
+        assert!(back_up_daily(&file, &photos, &folder, "Monday").is_err());
+        restore(&folder.join("Daysworth Monday.daysworth"), &other, &other_photos).unwrap();
 
         let bad = |text: String| { fs::write(&backup, text).unwrap(); restore(&backup, &other, &other_photos).unwrap_err() };
         for text in ["", "{}", r#"{"app":"Other","data":{"journal":[],"spending":[]}}"#] {

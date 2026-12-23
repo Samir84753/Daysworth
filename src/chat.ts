@@ -1,5 +1,5 @@
 // The chat: the user says what happened, the AI sorts it into records, and the app checks and saves them.
-import { $, beside, commit, draw, el, longDate, money, notice, show, state, todayIso, views } from "./app";
+import { $, beside, commit, draw, el, inFull, longDate, money, notice, show, state, todayIso, views } from "./app";
 import { askAI, signedOut, type Message } from "./ask";
 import { datesToCommon } from "./bs";
 import { fullDay, place, refreshPage, saveDay, saveTyping } from "./days";
@@ -7,10 +7,11 @@ import { readLines } from "./file";
 import { ADVISOR_PROMPT, advisorContext, type Account, type Data, type Said } from "./finance";
 import { ideaCard } from "./future";
 import { MOODS, type JournalDay, type Spend } from "./month";
-import { ORGANISE_PROMPT, apply, fits, organise, readAnswer, readIdeas, sameAsBefore, type Change } from "./organise";
+import { ORGANISE_PROMPT, apply, fits, organise, readAnswer, readIdeas, atOnce, type Change } from "./organise";
 import { addPhoto, copyOf } from "./photos";
 import { detail, type Entry } from "./plan";
 import { PROVIDER, signIn } from "./settings";
+import type { Wish } from "./wish";
 import { MOST_LINES, STATEMENT_PROMPT, addsUp, balanceFix, compare, hideNumbers, pieces, readRows, statementContext, type Statement } from "./statement";
 
 /** What is kept. The oldest go first. */
@@ -24,28 +25,37 @@ const noteOn = (told: Said, note: string) => {
 };
 const say = (role: Said["role"], content: string, more: Partial<Said> = {}): Said => ({ role, content, date: todayIso(), ...more });
 
-/** The latest messages, with what became of them. Answers that had the journal at hand stay here once it is no longer shared. */
-function recent(data: Data): Message[] {
-  const some = messages.slice(-MOST_SENT).filter((m) => data.shareJournal || !m.private);
+/** What the time was for a message: now, or the middle of the day it was written on the phone. */
+const at = (day: string) => (day === todayIso() ? new Date() : new Date(`${day}T12:00`));
+
+/** The latest messages up to this one, with what became of them. Answers that had the journal at hand stay here once it is no longer shared. */
+function recent(data: Data, last: Said): Message[] {
+  const some = messages.slice(0, messages.indexOf(last) + 1).slice(-MOST_SENT).filter((m) => data.shareJournal || !m.private);
   return some.slice(Math.max(0, some.findIndex((m) => m.role === "user"))).map(({ role, content, date, note }) => ({
-    role, content: `${role === "user" && date !== todayIso() ? `(Sent on ${date}) ` : ""}${content}${note ? `\n\n(${note})` : ""}`,
+    role, content: `${role === "user" && date !== last.date ? `(Sent on ${date}) ` : ""}${content}${note ? `\n\n(${note})` : ""}`,
   }));
 }
 
-function bubble(role: "user" | "assistant" | "error" | "waiting", text: string, ...more: Node[]) {
-  const who = { user: "You", assistant: "Reply", error: "No answer", waiting: "Reply" }[role];
-  const node = el("article", { className: role }, el("h2", {}, who), el("p", {}, text), ...more);
+type Role = "user" | "assistant" | "error" | "waiting";
+const article = (role: Role, text: string, ...more: Node[]) =>
+  el("article", { className: role }, el("h2", {}, { user: "You", assistant: "Reply", error: "No answer", waiting: "Reply" }[role]), el("p", {}, text), ...more);
+function bubble(role: Role, text: string, ...more: Node[]) {
+  const node = article(role, text, ...more);
   $("#thread").append(node);
-  node.scrollIntoView({ block: "nearest" });
+  follow(node);
   return node;
 }
+/** Set while something from the phone is taken in. Nobody is waiting for it here, so the page stays where the user has it. */
+let calm = false;
+const follow = (node: HTMLElement) => { if (!calm) node.scrollIntoView({ block: "nearest" }); };
 
 // Changes
 
 const KIND = { accounts: "Account", income: "Income", assets: "Something you own", debts: "Debt", goals: "Goal" };
 
 /** One record in words: what it is called, its amount if it is a payment, and the rest. */
-function words(list: Change["list"], item: NonNullable<Change["after"]>): [name: string, amount: string, rest: string] {
+const words = (list: Change["list"], item: NonNullable<Change["after"]>) => inFull(() => inWords(list, item));
+function inWords(list: Change["list"], item: NonNullable<Change["after"]>): [name: string, amount: string, rest: string] {
   if (list === "journal") {
     const day = item as JournalDay;
     return [`Journal, ${fullDay(day.date)}`, day.mood ? MOODS[day.mood] : "", day.text];
@@ -53,6 +63,10 @@ function words(list: Change["list"], item: NonNullable<Change["after"]>): [name:
   if (list === "spending") {
     const s = item as Spend;
     return [s.name, (s.kind === "received" ? "+" : "") + money(s.amount), `${place(s)}, ${s.date === todayIso() ? "today" : longDate(s.date, { month: "long", day: "numeric" })}`];
+  }
+  if (list === "wishes") {
+    const w = item as Wish;
+    return [w.name, money(w.amount), w.dropped ? "Let go" : `Sleeping on it until ${longDate(w.until, { month: "long", day: "numeric" })}`];
   }
   const kind = list === "accounts" && (item as Account).type === "person" ? "Person" : list === "expenses" ? ((item as { bill?: boolean }).bill === false ? "Day-to-day" : "Fixed bill") : KIND[list];
   return [(item as Entry).name, "", `${kind}: ${detail(list, item as Entry)}`];
@@ -79,10 +93,15 @@ async function write(change: (data: Data) => Data): Promise<string> {
   return ok ? "" : why || "Nothing can be changed right now.";
 }
 
-/** All or nothing: a record edited in the meantime is never overwritten. */
-async function save(changes: Change[]): Promise<string> {
+/** All or nothing: a record edited in the meantime is never overwritten. "instead" is taken back in the same step. */
+async function save(changes: Change[], instead: Change[] = []): Promise<string> {
   let stale = false;
-  const problem = await write((data) => ((stale = !fits(data, changes)) ? data : apply(data, changes)));
+  const problem = await write((data) => {
+    stale = !fits(data, instead, true);
+    const without = stale ? data : apply(data, instead, true);
+    stale ||= !fits(without, changes);
+    return stale ? data : apply(without, changes);
+  });
   return problem || (stale ? "Something here was edited in the meantime, so nothing was saved. Ask again to get a fresh list." : "");
 }
 
@@ -162,7 +181,21 @@ function waiting(groups: Group[], told: Said, problem = "", extra: (data: Data) 
 // Asking
 
 /** What quick add shows of an answer. "open" says that the rest needs the whole window. */
-export interface Outcome { text: string; saved: [name: string, amount: string, rest: string][]; open: boolean; back?: () => Promise<string> }
+export interface Outcome {
+  text: string; saved: [name: string, amount: string, rest: string][]; open: boolean; back?: () => Promise<string>;
+  /** What the AI made of something that was filed at once. Nothing if the user got there first. */
+  later?: Promise<Outcome | undefined>;
+  /** There was no answer, so nothing came of it yet. */
+  failed?: boolean;
+}
+/** How a message got here, when it was not typed in the chat. */
+interface Way {
+  /** What the AI is told about how to answer. */
+  manner?: string;
+  /** For the phone: the day it was written, and what tries it again. */
+  day?: string;
+  again?: () => void;
+}
 interface Photo { file: File; jpeg: Uint8Array<ArrayBuffer> }
 
 /** Shows what went wrong. When it is only the sign-in, signing in carries on where it stopped. */
@@ -174,44 +207,54 @@ async function failed(provider: Data["provider"], error: string, again: () => vo
     node.remove();
     if (state.data.provider === provider) again();
   }, "primary")));
-  node.scrollIntoView({ block: "nearest" });
+  follow(node);
 }
 
-async function answered(node: HTMLElement, answer: string, asked: Data, photo?: Photo): Promise<Outcome> {
-  const told = say("assistant", answer, asked.shareJournal ? { private: true } : {});
-  messages.push(told);
+/** An entry filed before the AI had read the message, and what was said about it then. */
+interface Guess { change: Change; told: Said }
+
+/** Shows the answer in place of "node" and saves what it brings. Nothing comes back when it gives no reason to touch the guess. */
+async function answered(node: HTMLElement, answer: string, asked: Data, day: string, photo?: Photo, guess?: Guess): Promise<Outcome | undefined> {
   await saveTyping();
   const { text, lines } = readAnswer(answer);
-  const { ideas, rest } = readIdeas(lines, todayIso());
-  const { changes, problems } = organise(rest, state.data, asked, todayIso());
+  const { ideas, rest } = readIdeas(lines, day);
+  const instead = guess ? [guess.change] : [];
+  const { changes, problems } = organise(rest, apply(state.data, instead, true), asked, day);
+  if (guess && !changes.length && !ideas.length && (problems.length || !text.endsWith("?"))) return;
+  const told = Object.assign(guess?.told ?? say("assistant", ""), { content: answer, note: undefined, ...(asked.shareJournal && { private: true }) });
+  if (!guess) messages.push(told);
   // New things are saved at once and can be undone. Whatever touches an existing record waits.
-  const now = changes.filter((c) => !c.before || c.list === "journal"), later = changes.filter((c) => !now.includes(c));
-  const problem = now.length ? await save(now) : "";
+  const now = changes.filter((c) => !c.before || c.list === "journal" || (c.list === "wishes" && c.after)), later = changes.filter((c) => !now.includes(c));
+  // The same entry, read better: someone who has it open for editing still edits this one.
+  const entries = now.filter((c) => c.list === "spending");
+  const same = guess && entries.length === 1 ? entries[0] : undefined;
+  if (same) Object.assign(same, { id: guess!.change.id, after: { ...same.after!, id: guess!.change.id } });
+  const problem = same ? await save(now.map((c) => (c === same ? { ...c, before: guess!.change.after } : c))) : now.length || guess ? await save(now, instead) : "";
   if (problem) noteOn(told, `The app could not save this: ${problem}`);
   if (problems.length) noteOn(told, `The app left out: ${problems.join(" ")}`);
   const said = text || (ideas.length ? "Here is how that would go." : changes.length ? "Noted." : problems.length ? "That could not be added yet." : "There was no answer. Try saying it another way.");
-  const reply = bubble("assistant", said);
+  const reply = article("assistant", said);
   if (ideas.length) {
     // The same name is the same idea, thought through again.
     const names = new Set(ideas.map((i) => i.name.toLowerCase()));
     await commit((data) => ({ ...data, whatIfs: [...data.whatIfs.filter((i) => !names.has(i.name.toLowerCase())), ...ideas] }));
-    reply.append(ideaCard(ideas));
+    reply.append(inFull(() => ideaCard(ideas)));
   }
   const done = !problem && now.length ? saved(now, told) : undefined;
   if (problem) reply.append(waiting([{ title: "Not saved yet", changes: now, on: true }], told, problem));
   if (done) reply.append(done.box);
-  if (photo && now.some((c) => c.list === "spending")) reply.append(keepPhoto(photo, now));
+  if (photo) reply.append(keepPhoto(photo, (now.find((c) => c.list === "spending")?.after as Spend | undefined)?.date ?? day));
   if (later.length) reply.append(waiting(sorted(later, "Add this?", "Change this?", "Remove this?").map((g) => ({ ...g, on: true })), told));
   if (problems.length) reply.append(el("p", { className: "bad" }, problems.join(" ")));
   if (!changes.length && !problems.length && !ideas.length) reply.append(keep(text));
-  node.remove();
-  reply.scrollIntoView({ block: "nearest" });
+  node.replaceWith(reply);
+  // Nobody is waiting for this one, so it does not pull the page along.
+  if (!guess) follow(reply);
   await keepChat();
   return { text: said, saved: done ? now.map((c) => words(c.list, c.after!)) : [], open: Boolean(problem || later.length || problems.length || ideas.length || text.trim().endsWith("?") || !done), back: done?.back };
 }
 
-function keepPhoto({ file }: Photo, changes: Change[]) {
-  const date = (changes.find((c) => c.list === "spending")!.after as Spend).date;
+function keepPhoto({ file }: Photo, date: string) {
   const button = el("button", { type: "button", className: "keep" }, "Keep the photo in the journal");
   button.onclick = async () => {
     button.disabled = true;
@@ -242,69 +285,129 @@ const base64 = (bytes: Uint8Array<ArrayBuffer>) => new Promise<string>((done, wr
   reader.readAsDataURL(new Blob([bytes]));
 });
 
-/** Something logged before needs no AI: it is filed the way it was last time. Not in the middle of a question from the chat. */
-async function fileAtOnce(question: string): Promise<Outcome | undefined> {
+/** A plain purchase does not wait for the AI. Not in the middle of a question from the chat. */
+async function fileAtOnce(question: string, { manner, day = todayIso() }: Way): Promise<Outcome | undefined> {
   const last = messages.at(-1);
   if (last?.role === "assistant" && last.date === todayIso() && readAnswer(last.content).text.trim().endsWith("?")) return;
-  const change = sameAsBefore(question, state.data, todayIso());
-  if (!change || (await save([change]))) return;
-  const told = say("assistant", "Noted, same as last time.", { note: "The app filed this itself, the way it was filed before." });
-  messages.push(say("user", question), told);
-  bubble("user", question);
+  const found = atOnce(question, state.data, day);
+  if (!found || (await save([found.change]))) return;
+  const { change, sure } = found;
+  const asked = say("user", question, { date: day });
+  const told = say("assistant", sure ? "Noted, same as last time." : "Noted.", { note: sure ? "The app filed this itself, the way it was filed before." : "The app filed this itself, as a guess." });
+  messages.push(asked, told);
+  bubble("user", question, ...from(day));
   const { box, back } = saved([change], told);
-  bubble("assistant", told.content, box);
+  const node = bubble("assistant", told.content, box);
   await keepChat();
-  return { text: told.content, saved: [words(change.list, change.after!)], open: false, back };
+  const outcome: Outcome = { text: told.content, saved: [words(change.list, change.after!)], open: false, back };
+  if (!sure) {
+    node.append(el("p", { className: "quiet sorting" }, `${PROVIDER[state.data.provider].name} is checking where it belongs.`));
+    toRead++;
+    outcome.later = sorting = sorting.then(() => readAgain(node, asked, { change, told }, manner)).finally(() => toRead--);
+  }
+  return outcome;
+}
+
+/** One after another, so ten quick entries do not start ten programs. */
+let sorting: Promise<Outcome | undefined> = Promise.resolve(undefined), toRead = 0;
+
+/**
+ * Has the AI read what was filed as a guess, and puts its reading in the guess's place. Whatever the user did to the entry since stands.
+ * shortcut: closing the app before the AI is done leaves the guess as it is, keep a list of open ones if that turns out to happen a lot.
+ */
+async function readAgain(node: HTMLElement, asked: Said, guess: Guess, manner = "", justSignedIn = false): Promise<Outcome | undefined> {
+  const touched = () => !fits(state.data, [guess.change], true) || !messages.includes(asked);
+  const rest = () => node.querySelector(".sorting")?.remove();
+  if (touched()) return void rest();
+  const { data } = state, before = apply(data, [guess.change], true);
+  try {
+    const answer = await askAI(data, `${ADVISOR_PROMPT}\n\n${ORGANISE_PROMPT}${manner}`, advisorContext(before, at(asked.date)), recent(data, asked));
+    if (touched()) return void rest();
+    const read = await answered(node, answer, before, asked.date, undefined, guess);
+    if (!read) rest();
+    return read;
+  } catch (e) {
+    rest();
+    // It is logged either way. Only a sign-in is worth asking for.
+    if (await signedOut(data.provider, String(e))) await failed(data.provider, String(e), () => readAgain(node, asked, guess, manner, true), justSignedIn);
+    else node.append(el("p", { className: "quiet" }, `It stays as you typed it. ${e}`));
+    return;
+  }
 }
 
 let busy: Promise<Outcome> | undefined;
-export const working = () => Boolean(busy);
+export const working = () => Boolean(busy || toRead);
 
-async function exchange(question: string, photo: Photo | undefined, justSignedIn: boolean, manner: string): Promise<Outcome> {
+/** Said under a message from the phone. */
+let phone = false;
+const from = (day: string) => (phone ? [el("p", { className: "quiet" }, `From your phone, ${day === todayIso() ? "today" : fullDay(day)}`)] : []);
+
+async function exchange(question: string, photo: Photo | undefined, way: Way, justSignedIn: boolean): Promise<Outcome> {
+  const { manner = "", day = todayIso(), again } = way;
   const box = $<HTMLTextAreaElement>("#question");
-  const typed = question === box.value.trim();
+  const typed = !again && question === box.value.trim();
   if (typed) box.value = "";
   document.querySelectorAll("#thread .error").forEach((e) => e.remove());
-  const known = photo ? undefined : await fileAtOnce(question);
+  const known = photo ? undefined : await fileAtOnce(question, way);
   if (known) return known;
 
   const { data } = state;
-  const shown = bubble("user", question, ...(photo ? [el("img", { alt: "The photo you sent", src: URL.createObjectURL(new Blob([photo.jpeg], { type: "image/jpeg" })) })] : []));
+  const shown = bubble("user", question, ...from(day), ...(photo ? [el("img", { alt: "The photo you sent", src: URL.createObjectURL(new Blob([photo.jpeg], { type: "image/jpeg" })) })] : []));
   const wait = bubble("waiting", `Waiting for ${PROVIDER[data.provider].name}…`);
-  const asked = say("user", question, photo ? { note: "A photo came with this message." } : {});
+  const asked = say("user", question, { date: day, ...(photo && { note: "A photo came with this message." }) });
   messages.push(asked);
   try {
-    const answer = await askAI(data, `${ADVISOR_PROMPT}\n\n${ORGANISE_PROMPT}${manner}`, advisorContext(data, new Date()), recent(data), photo && (await base64(photo.jpeg)));
-    return await answered(wait, answer, data, photo);
+    const answer = await askAI(data, `${ADVISOR_PROMPT}\n\n${ORGANISE_PROMPT}${manner}`, advisorContext(data, at(day)), recent(data, asked), photo && (await base64(photo.jpeg)));
+    return (await answered(wait, answer, data, day, photo))!;
   } catch (e) {
     // Drop the unanswered question so it can be asked again without a duplicate.
     messages = messages.filter((m) => m !== asked);
     wait.remove();
     shown.remove();
     if (typed && !box.value) box.value = question;
-    if (photo && !attached) attach(photo);
-    await failed(data.provider, String(e), () => ask(question, photo, true), justSignedIn);
-    return { text: "That did not get an answer.", saved: [], open: true };
+    if (photo && !again && !attached) attach(photo);
+    await failed(data.provider, String(e), again ?? (() => ask(question, photo, way, true)), justSignedIn);
+    return { text: "That did not get an answer.", saved: [], open: true, failed: true };
   }
 }
 
 /** One thing at a time: each answer is worked out on the records the one before left. */
-function ask(question: string, photo?: Photo, justSignedIn = false, manner = "") {
+function ask(question: string, photo?: Photo, way: Way = {}, justSignedIn = false) {
   if (!question || busy) return;
-  attach(undefined);
+  calm = phone = Boolean(way.again);
+  // A photo that is waiting for its message goes on waiting.
+  if (!phone) attach(undefined);
   const buttons = document.querySelectorAll<HTMLButtonElement>("#ask [type=submit], #ask [data-ask]");
   buttons.forEach((b) => (b.disabled = true));
-  busy = exchange(question, photo, justSignedIn, manner).finally(() => {
+  busy = exchange(question, photo, way, justSignedIn).finally(() => {
     busy = undefined;
+    calm = phone = false;
     buttons.forEach((b) => (b.disabled = false));
   });
   return busy;
 }
 
-/** For quick add, which waits its turn. */
-export async function quickAsk(question: string): Promise<Outcome> {
+/** For whatever comes from outside the chat. It waits its turn. */
+async function askNext(question: string, photo: Photo | undefined, way: Way): Promise<Outcome> {
   while (busy) await busy;
-  return ask(question, undefined, false, "\n\nThis message comes from a small box over another app. Reply in one or two short sentences, without lists.")!;
+  return ask(question, photo, way)!;
+}
+export const quickAsk = (question: string) =>
+  askNext(question, undefined, { manner: "\n\nThis message comes from a small box over another app. Reply in one or two short sentences, without lists." });
+
+const LONGEST = 2000;
+/** Takes in one file from the phone, as if it had been said in the chat on that day. */
+export async function phoneAsk(file: File, day: string, again: () => void): Promise<Outcome> {
+  const way = { day, again, manner: "\n\nThis message was written on their phone, on the day given as today, and is only being read now. Reply in one or two short sentences." };
+  try {
+    if (isPhoto(file)) return await askNext("Here is a photo from my phone. If it shows a receipt, a bill or a payment, log it.", { file, jpeg: await copyOf(file) }, way);
+    const text = (await file.text()).trim();
+    if (text.length > LONGEST) throw `${file.name} is too long to be a message, so it was not read.`;
+    return text ? await askNext(text, undefined, way) : { text: "", saved: [], open: false };
+  } catch (e) {
+    $("#thread").append(article("assistant", `${e} It is in the Done folder of the folder for your phone.`));
+    return { text: String(e), saved: [], open: true };
+  }
 }
 
 // A photo of a receipt waits in the box until the message is sent.
@@ -319,6 +422,7 @@ function attach(photo: Photo | undefined) {
 }
 const isPhoto = (file: File) => file.type.startsWith("image/") || /\.(jpe?g|png|heic|webp)$/i.test(file.name);
 async function openPhoto(file: File) {
+  if ($("#today").hidden && $("#advisor").hidden) show("advisor");
   try {
     attach({ file, jpeg: await copyOf(file) });
     $("#question").focus();
@@ -349,11 +453,35 @@ document.querySelectorAll<HTMLButtonElement>("#ask [data-ask]").forEach((b) => (
 
 const file = $<HTMLInputElement>("#statement-file");
 $("#statement").onclick = () => file.click();
+const take = (picked: File) => (isPhoto(picked) ? openPhoto(picked) : openStatement(picked));
 file.onchange = () => {
   const [picked] = file.files!;
   file.value = "";
-  if (picked) isPhoto(picked) ? openPhoto(picked) : openStatement(picked);
+  if (picked) take(picked);
 };
+
+// The same for a file dropped anywhere on the window. Left alone, the page would open the file in place of the app.
+const mayDrop = () => state.writable && $("#welcome").hidden && !document.querySelector("dialog[open]");
+let dragging: number | undefined;
+window.addEventListener("dragover", (event) => {
+  if (!event.dataTransfer?.types.includes("Files")) return;
+  event.preventDefault();
+  event.dataTransfer.dropEffect = mayDrop() ? "copy" : "none";
+  $("#drop").hidden = !mayDrop();
+  // It is said again and again while the file is over the window, so silence means that it left.
+  clearTimeout(dragging);
+  dragging = window.setTimeout(() => { $("#drop").hidden = true; }, 500);
+});
+window.addEventListener("drop", (event) => {
+  const files = event.dataTransfer?.files;
+  if (!files?.length) return;
+  event.preventDefault();
+  clearTimeout(dragging);
+  $("#drop").hidden = true;
+  if (!mayDrop()) return;
+  take(files[0]);
+  if (files.length > 1) notice(`Only ${files[0].name} was taken. Drop one file at a time.`);
+});
 
 async function openStatement(file: File) {
   show("advisor");
@@ -467,7 +595,7 @@ function review(name: string, statement: Statement, id: string) {
     { title: "On another account", changes: elsewhere, on: true },
     { title: "Not on the statement. Tick to remove", changes: extra, on: false },
   ];
-  const balance = off.length ? `The bank says ${money(statement.closing!)} ${account.type === "credit" ? "was owed" : "was in the account"} on ${day(statement.to)}.` : "";
+  const balance = off.length ? `The bank says ${inFull(() => money(statement.closing!))} ${account.type === "credit" ? "was owed" : "was in the account"} on ${day(statement.to)}.` : "";
   if (groups.some((g) => g.changes.length)) {
     if (balance) reply.append(el("p", { className: "quiet" }, `${balance} Saving also sets ${account.name} to match that.`));
     reply.append(waiting(groups, told, "", fix));
@@ -535,6 +663,9 @@ const GREETING = `Let's set up your money. Tell me about any of these, all at on
 
 For example: I have 52,000 in my bank account and 3,000 in cash. My salary is 80,000 on the 1st, and rent is 20,000 on the 3rd.`;
 
+/** The way to begin, said in the chat. */
+export const greet = (first = "") => { bubble("assistant", first + GREETING).querySelector("h2")!.textContent = "To begin"; };
+
 views.advisor = {
   /** With words, has them ready to finish or send. */
   open(text) {
@@ -542,7 +673,7 @@ views.advisor = {
     if (text) box.value = text;
     const { accounts, income, expenses, spending } = state.data;
     if (![accounts, income, expenses, spending].some((list) => list.length) && !$("#thread").children.length) {
-      bubble("assistant", GREETING).querySelector("h2")!.textContent = "To begin";
+      greet();
     }
     requestAnimationFrame(() => {
       box.focus();

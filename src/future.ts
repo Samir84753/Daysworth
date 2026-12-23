@@ -3,6 +3,8 @@ import { $, commit, draw, el, longDate, money, show, state, todayIso, views } fr
 import { ahead, goalsAhead, lowest, runsOut, type WhatIf } from "./ahead";
 import { moneyLines } from "./chart";
 import { debtOwed, goalSaved, isoDate } from "./finance";
+import { wishActions } from "./days";
+import { settledWishes, wanted } from "./wish";
 import { dayCost, reach } from "./worth";
 
 const day = (iso: string) => longDate(iso, { month: "long", day: "numeric", year: iso.slice(0, 4) === todayIso().slice(0, 4) ? undefined : "numeric" });
@@ -109,6 +111,13 @@ function ideaRow(idea: WhatIf) {
     el("div", { className: "actions" }, ...(idea.every === "once" && idea.way === "out" ? [goal] : []), drop));
 }
 
+function drawWishes() {
+  const { gone, kept, days: worth, since } = settledWishes(state.data, todayIso());
+  $("#wish-list").replaceChildren(...wanted(state.data).map((w) => el("li", {},
+    el("strong", {}, w.name), el("span", {}, money(w.amount)), el("span", { className: "quiet" }, w.until <= todayIso() ? "Waiting on Today" : `Comes back on ${day(w.until)}`), wishActions(w))));
+  $("#wish-tally").textContent = gone ? `Since ${longDate(since, { month: "long", year: "numeric" })} you let go of ${gone} ${gone === 1 ? "thing" : "things"} worth ${money(kept)}${worth ? `, or ${worth.toLocaleString()} ${worth === 1 ? "day" : "days"} of living` : ""}.` : "";
+}
+
 document.querySelectorAll<HTMLButtonElement>("#ahead-range button").forEach((b) => (b.onclick = () => {
   days = Number(b.dataset.days);
   draw();
@@ -118,6 +127,7 @@ views.ahead = {
   draw() {
     const { accounts, income, expenses, whatIfs } = state.data;
     ideas = whatIfs;
+    drawWishes();
     const ready = accounts.length > 0 && income.length + expenses.length > 0;
     $("#ahead-empty").hidden = ready;
     $("#ahead-body").hidden = !ready;
@@ -128,3 +138,4 @@ views.ahead = {
   },
 };
 $("#ahead-chat").onclick = () => show("advisor", "What if ");
+$("#wish-chat").onclick = () => show("advisor", "I want ");

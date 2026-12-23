@@ -1,7 +1,9 @@
 import { invoke } from "@tauri-apps/api/core";
 import { $, commit, el, settled, show, state, todayIso, views } from "./app";
-import { saveTyping } from "./days";
-import { blocked, mayRemind } from "./desk";
+import { greet } from "./chat";
+import { fullDay, saveTyping } from "./days";
+import { backUpToday, blocked, lastCopy, mayRemind, phoneOthers, phoneProblem, readPhone } from "./desk";
+import { withoutExamples } from "./examples";
 import type { Data } from "./finance";
 
 /** "model" is where the choice for that AI is kept, so switching AI never sends one AI's model to another. */
@@ -213,13 +215,16 @@ const tell = (text: string) => { $("#app-status").textContent = text; };
 const mac = navigator.userAgent.includes("Mac");
 const KEYS = { "Ctrl+Alt+D": "Control Option D", "Ctrl+Alt+Space": "Control Option Space", "Alt+Space": "Option Space", "Shift+Alt+Space": "Shift Option Space", "": "None" };
 set("quickKeys").append(...Object.entries(KEYS).map(([value, text]) => el("option", { value }, mac ? text : text.replace("Control", "Ctrl").replace("Option", "Alt"))));
-$("#lock-row").hidden = !mac;
+for (const id of ["#lock-row", "#lock-help", "#login-row", "#login-help"]) $(id).hidden = !mac;
 
 let keysProblem = "";
 export const useQuickKeys = () => invoke("quick_keys", { keys: state.data.quickKeys }).then(() => { keysProblem = ""; }, (e) => { keysProblem = String(e); });
 
+const count = (n: number, one: string, more: string) => `${n.toLocaleString()} ${n === 1 ? one : more}`;
+const inCloud = (folder: string) => folder.replace(/^\/Users\/[^/]+\/Library\/Mobile Documents\/com~apple~CloudDocs/, "iCloud Drive");
+
 function showApp() {
-  const { theme, bikramSambat, workHours, quickKeys, remind, lock } = state.data;
+  const { theme, bikramSambat, workHours, quickKeys, remind, lock, backupFolder, phoneFolder } = state.data;
   Object.assign(set("theme"), { value: theme });
   Object.assign(set("quickKeys"), { value: quickKeys });
   set("workHours").value = String(workHours);
@@ -230,6 +235,20 @@ function showApp() {
   $("#keys-help").classList.toggle("bad", Boolean(keysProblem));
   $("#remind-help").hidden = !remind || !blocked;
   $("#remind-help").textContent = blocked;
+  if (mac) invoke<boolean>("at_login").then((on) => { set("atLogin").checked = on; }, () => {});
+  $("#pick-folder").textContent = backupFolder ? "Change folder" : "Choose a folder";
+  $("#stop-copies").hidden = !backupFolder;
+  $("#pick-phone").textContent = phoneFolder ? "Change folder" : "Choose a folder";
+  $("#stop-phone").hidden = !phoneFolder;
+  $("#phone-shortcut").hidden = !mac || !inCloud(phoneFolder).startsWith("iCloud Drive");
+  $("#phone-help").textContent = phoneProblem || (phoneFolder
+    ? `Takes in each line of text and photo saved in ${inCloud(phoneFolder)}, dated the day you wrote it, then moves it to the Done folder there.${phoneOthers ? ` ${count(phoneOthers, "other file", "other files")} there ${phoneOthers === 1 ? "is" : "are"} left alone.` : ""}`
+    : "Log while you are out. With an iPhone, make a folder for it in iCloud Drive, such as Daysworth. With Android, choose one that Google Drive or Dropbox keeps on this computer. What your phone saves there is taken in whenever this app is running.");
+  $("#phone-help").classList.toggle("bad", Boolean(phoneProblem));
+  $("#copies-help").textContent = backupFolder
+    ? `Goes to ${inCloud(backupFolder)}. ${lastCopy() ? `Last copy: ${lastCopy() === todayIso() ? "today" : fullDay(lastCopy())}.` : "No copy has been made there yet."} The last seven days are kept.`
+    : "Keeps a copy of everything from each of the last seven days. A folder in iCloud Drive or on another disk also survives losing this computer.";
+  showExamples();
   // A damaged file is when restoring is needed most.
   app.querySelectorAll<HTMLInputElement>("input, select, button:not(#restore)").forEach((c) => (c.disabled = !state.writable));
 }
@@ -266,15 +285,79 @@ set("lock").onchange = async () => {
     showApp();
   }
 };
-$("#back-up").onclick = async () => {
+set("atLogin").onchange = async () => {
+  const on = set("atLogin").checked;
+  tell(await invoke("set_at_login", { on }).then(() => "Saved.", String));
+  showApp();
+};
+
+/** Asks where to keep a copy of everything, and gives its place. Nothing if there is no copy. */
+async function backUp(name: string): Promise<string | null> {
   await saveTyping();
   await settled();
   try {
-    const to = await invoke<string | null>("back_up", { name: `Daysworth ${todayIso()}.daysworth` });
-    if (to) tell(`Saved as ${to}`);
+    return await invoke<string | null>("back_up", { name: `${name} ${todayIso()}.daysworth` });
+  } catch (e) {
+    tell(String(e));
+    return null;
+  }
+}
+$("#back-up").onclick = async () => {
+  const to = await backUp("Daysworth");
+  if (to) tell(`Saved as ${to}`);
+};
+$("#pick-folder").onclick = async () => {
+  try {
+    const backupFolder = await invoke<string | null>("pick_folder");
+    if (!backupFolder) return;
+    await change({ backupFolder });
+    // The first copy is made straight away, so a folder that does not work shows now.
+    await backUpToday();
+    showApp();
   } catch (e) {
     tell(String(e));
   }
+};
+$("#stop-copies").onclick = () => change({ backupFolder: "" });
+
+$("#pick-phone").onclick = async () => {
+  try {
+    const phoneFolder = await invoke<string | null>("pick_folder");
+    if (!phoneFolder) return;
+    await change({ phoneFolder });
+    await readPhone(true);
+    showApp();
+  } catch (e) {
+    tell(String(e));
+  }
+};
+$("#stop-phone").onclick = () => change({ phoneFolder: "" });
+$("#phone-shortcut").onclick = async () => {
+  tell("Making the shortcut.");
+  tell(await invoke("phone_shortcut", { folder: state.data.phoneFolder }).then(() => "Press Add Shortcut in the window that opened. Within a minute or so it is on your iPhone too. Then say: Hey Siri, Daysworth. Or share a photo of a receipt to it.", String));
+};
+
+function showExamples() {
+  const { entries, days, data } = withoutExamples(state.data, todayIso());
+  $("#examples").hidden = !entries;
+  const own = [data.spending.length && count(data.spending.length, "entry", "entries"), data.journal.length && count(data.journal.length, "journal day", "journal days")].filter(Boolean);
+  $("#examples-help").textContent = `${count(entries, "record", "records")}${days ? ` and ${count(days, "journal day", "journal days")}` : ""} here are made up: the accounts, the plan and the older entries. `
+    + `What you added yourself stays${own.length ? `: ${own.join(" and ")}` : ""}. So does your chat. You choose where the copy goes first, and restoring it brings everything back.`;
+}
+$("#clear-examples").onclick = async () => {
+  const to = await backUp("Daysworth with example data");
+  if (!to) return;
+  let photos: string[] = [];
+  const done = await commit((data) => {
+    const own = withoutExamples(data, todayIso());
+    photos = own.photos;
+    return own.data;
+  });
+  if (!done) return tell("Nothing was cleared.");
+  // They are in the copy too. One that stays behind takes up a little room and nothing else.
+  for (const name of photos) await invoke("remove_photo", { name }).catch(() => {});
+  show("advisor");
+  greet(`The example data is cleared, and what you added yourself is still here. The copy is saved as ${to}\n\n`);
 };
 $("#restore").onclick = async () => {
   await saveTyping();

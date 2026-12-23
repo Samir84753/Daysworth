@@ -15,6 +15,8 @@
     "windows": [
       {
         "title": "Daysworth",
+        "visible": false,
+        "dragDropEnabled": false,
         "width": 1180,
         "height": 820,
         "minWidth": 640,
@@ -40,6 +42,7 @@
       "icons/icon.ico"
     ],
     "macOS": {
+      "minimumSystemVersion": "13.0",
       "signingIdentity": "-"
     }
   }

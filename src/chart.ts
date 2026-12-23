@@ -1,5 +1,5 @@
 // Money over the coming days, drawn as lines. Point at it, or use the arrow keys, to read any day.
-import { el, longDate, money, state } from "./app";
+import { el, format, longDate, money } from "./app";
 import type { Point } from "./ahead";
 
 export interface Line { label: string; points: Point[]; quiet?: boolean }
@@ -12,9 +12,7 @@ function svg(tag: string, props: Record<string, string | number>, text = "") {
   return node;
 }
 
-export const short = (n: number) => new Intl.NumberFormat(undefined, {
-  style: "currency", currency: state.data.currency, currencyDisplay: "narrowSymbol", notation: "compact", maximumFractionDigits: 1,
-}).format(n);
+export const short = (n: number) => format(n, { notation: "compact", maximumFractionDigits: 1 });
 
 /** Round numbers that cover the range, zero among them. */
 function ticks(low: number, high: number) {

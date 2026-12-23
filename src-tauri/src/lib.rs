@@ -1,6 +1,7 @@
 mod ai;
 #[cfg(target_os = "macos")]
 mod panel;
+mod phone;
 mod store;
 
 use std::{path::PathBuf, sync::atomic::{AtomicBool, Ordering}};
@@ -104,6 +105,48 @@ async fn back_up(app: AppHandle, name: String) -> Result<Option<String>, String>
     Ok(Some(to.display().to_string()))
 }
 
+/// Asks for a folder, for the daily copies or for what the phone sends. Starts in iCloud Drive, where both are most use.
+#[tauri::command]
+async fn pick_folder(app: AppHandle) -> Result<Option<String>, String> {
+    let mut panel = app.dialog().file().set_can_create_directories(true);
+    if cfg!(target_os = "macos") && let Ok(home) = app.path().home_dir() {
+        panel = panel.set_directory(home.join("Library/Mobile Documents/com~apple~CloudDocs"));
+    }
+    let Some(folder) = panel.blocking_pick_folder() else { return Ok(None) };
+    Ok(Some(folder.into_path().map_err(|e| e.to_string())?.display().to_string()))
+}
+
+#[tauri::command(async)]
+fn back_up_daily(app: AppHandle, folder: PathBuf, weekday: String) -> Result<(), String> {
+    store::back_up_daily(&data_file(&app)?, &photos(&app)?, &folder, &weekday)
+}
+
+#[tauri::command(async)]
+fn phone_look(folder: PathBuf) -> Result<phone::Folder, String> {
+    phone::look(&folder)
+}
+
+#[tauri::command(async)]
+fn phone_read(folder: PathBuf, name: String) -> Result<Response, String> {
+    Ok(Response::new(phone::read(&folder, &name)?))
+}
+
+#[tauri::command(async)]
+fn phone_done(folder: PathBuf, name: String) -> Result<(), String> {
+    phone::done(&folder, &name)
+}
+
+#[tauri::command(async)]
+fn phone_shortcut(app: AppHandle, folder: PathBuf) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    return phone::open_shortcut(&folder, &app.path().home_dir().map_err(|e| e.to_string())?, &empty_dir(&app)?);
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (app, folder);
+        Err("The iPhone shortcut can be made on a Mac only.".into())
+    }
+}
+
 #[tauri::command]
 async fn restore(app: AppHandle) -> Result<bool, String> {
     let Some(from) = app.dialog().file().add_filter("Daysworth backup", &["daysworth"]).blocking_pick_file() else { return Ok(false) };
@@ -154,6 +197,54 @@ async fn remind(app: AppHandle, title: String, body: String) -> Result<(), Strin
         use tauri_plugin_notification::NotificationExt;
         app.notification().builder().title(title).body(body).show().map_err(|e| e.to_string())
     }
+}
+
+/// Whether macOS opens the app at login. macOS keeps the choice, so one made in System Settings shows here too.
+#[cfg(target_os = "macos")]
+#[tauri::command(async)]
+fn at_login() -> bool {
+    use objc2_service_management::{SMAppService, SMAppServiceStatus};
+    unsafe { SMAppService::mainAppService().status() == SMAppServiceStatus::Enabled }
+}
+
+#[cfg(target_os = "macos")]
+#[tauri::command(async)]
+fn set_at_login(on: bool) -> Result<(), String> {
+    use objc2_service_management::{SMAppService, SMAppServiceStatus};
+    let service = unsafe { SMAppService::mainAppService() };
+    let done = unsafe { if on { service.registerAndReturnError() } else { service.unregisterAndReturnError() } };
+    if on && unsafe { service.status() } == SMAppServiceStatus::RequiresApproval {
+        return Err("macOS is not letting Daysworth open at login. Allow it in System Settings, under General, Login Items.".into());
+    }
+    done.map_err(|e| format!("macOS did not accept that: {}", e.localizedDescription()))
+}
+
+#[cfg(not(target_os = "macos"))]
+#[tauri::command]
+fn at_login() -> bool {
+    false
+}
+
+#[cfg(not(target_os = "macos"))]
+#[tauri::command]
+fn set_at_login(_on: bool) -> Result<(), String> {
+    Err("Opening at login works on a Mac only.".into())
+}
+
+/// macOS says so in the event that opens the app. It then stays in the menu bar until it is wanted.
+#[cfg(target_os = "macos")]
+fn opened_at_login() -> bool {
+    const PROPERTY: u32 = u32::from_be_bytes(*b"prdt");
+    const AS_LOGIN_ITEM: u32 = u32::from_be_bytes(*b"lgit");
+    objc2_foundation::NSAppleEventManager::sharedAppleEventManager()
+        .currentAppleEvent()
+        .and_then(|event| event.paramDescriptorForKeyword(PROPERTY))
+        .is_some_and(|property| property.enumCodeValue() == AS_LOGIN_ITEM)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn opened_at_login() -> bool {
+    false
 }
 
 #[tauri::command]
@@ -264,6 +355,9 @@ fn set_up(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
             _ => {}
         })
         .build(app)?;
+    if !opened_at_login() {
+        show_main(app.handle());
+    }
     Ok(())
 }
 
@@ -393,7 +487,7 @@ pub fn run() {
             let _ = window.hide();
         })
         .invoke_handler(tauri::generate_handler![
-            load, save, unlock, lock, back_up, restore, may_remind, remind, theme, quick_hide, quick_height, quick_keys, open_main,
+            load, save, unlock, lock, back_up, back_up_daily, pick_folder, phone_look, phone_read, phone_done, phone_shortcut, restore, at_login, set_at_login, may_remind, remind, theme, quick_hide, quick_height, quick_keys, open_main,
             add_photo, photo, remove_photo, has_key, set_key, signed_in, sign_in, models, ask,
         ])
         .build(tauri::generate_context!())
