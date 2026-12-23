@@ -1,0 +1,314 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Daysworth</title>
+    <link rel="stylesheet" href="/src/styles.css" />
+    <script type="module" src="/src/main.ts"></script>
+  </head>
+  <body>
+    <aside data-tauri-drag-region="deep">
+      <nav aria-label="Screens">
+        <button type="button" data-screen="today">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.6"/><path d="M8 5v3.2l2 1.3"/></svg>Today
+        </button>
+        <button type="button" data-screen="month">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2.4" y="3.2" width="11.2" height="10.4" rx="2"/><path d="M2.4 6.6h11.2M5.4 1.8v2.6M10.6 1.8v2.6"/></svg>Month
+        </button>
+        <button type="button" data-screen="year">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="3.6" cy="4" r="1.3"/><circle cx="8" cy="4" r="1.8"/><circle cx="12.6" cy="4" r="1"/><circle cx="3.6" cy="11.6" r="1.900"/><circle cx="8.300" cy="11.6" r="1"/><circle cx="12.6" cy="11.6" r="1.500"/></svg>Year
+        </button>
+        <button type="button" data-screen="ahead">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.200 12.600c2.600 0 3.200-5.200 5.600-5.200 1.900 0 2 2.400 3.600 1.500 1.200-.7 1.600-3.300 2.400-5.300M11.200 3.400l2.700-.3.7 2.600"/></svg>Ahead
+        </button>
+        <button type="button" data-screen="journal">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.4 2.4h7.4a1.8 1.8 0 0 1 1.8 1.8v9.4H5.2a1.8 1.8 0 0 1-1.8-1.8zM6 5.6h4M6 8.2h4"/></svg>Journal
+        </button>
+        <button type="button" data-screen="plan">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.4 4.6h6.2M12 4.6h1.6M2.4 11.4h1.6M7.4 11.4h6.2"/><circle cx="10.3" cy="4.6" r="1.7"/><circle cx="5.7" cy="11.4" r="1.7"/></svg>Plan
+        </button>
+        <button type="button" data-screen="advisor">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.4 3.4h11.2v7.4H7.6L4.6 13.4v-2.6H2.4z"/></svg>Chat
+        </button>
+        <button type="button" data-screen="settings">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="2"/><path d="M8 1.9v2M8 12.1v2M1.9 8h2M12.1 8h2M3.7 3.7l1.4 1.4M10.9 10.9l1.4 1.4M3.7 12.3l1.4-1.4M10.9 5.1l1.4-1.4"/></svg>Settings
+        </button>
+      </nav>
+      <section aria-label="Accounts">
+        <h2>Accounts</h2>
+        <div id="account-list"></div>
+      </section>
+      <section id="people" aria-label="People" hidden>
+        <h2>People</h2>
+        <div id="people-list"></div>
+      </section>
+    </aside>
+
+    <main>
+      <div id="grip" data-tauri-drag-region></div>
+      <p id="notice" role="alert" hidden></p>
+
+      <section id="today" aria-label="Today">
+        <div class="sheet" id="today-day"></div>
+        <div class="money">
+          <section id="reach" aria-label="How long your money would last" hidden></section>
+          <section id="look-back" aria-label="Last month" hidden></section>
+          <section id="left" aria-live="polite"></section>
+          <section id="today-chat" aria-label="Chat"></section>
+          <section id="due" aria-label="Bills and income due" hidden></section>
+          <details>
+            <summary>Add by hand</summary>
+            <form id="log-form" aria-label="Add spending or income">
+            <div class="fields">
+              <div class="first">
+                <input name="amount" type="number" min="0.01" max="1000000000000" step="any" placeholder="0.00" aria-label="Amount" required />
+                <input name="name" maxlength="80" placeholder="What was it?" autocomplete="off" aria-label="What was it?" required />
+              </div>
+              <label><span id="say-part">Part of plan</span><select name="part"></select></label>
+              <label id="using"><span id="say-using">Paid with</span><select name="account"></select></label>
+              <label><span>Day</span><input name="date" type="date" required /></label>
+            </div>
+            <button type="submit" class="primary">Add</button>
+            <p id="log-status" class="quiet" role="status"></p>
+          </form>
+          </details>
+          <section aria-label="Logged today">
+            <h2>Today</h2>
+            <div id="today-log"></div>
+          </section>
+          <section id="envelopes" aria-label="Day-to-day spending" hidden>
+            <h2>Day-to-day this month</h2>
+            <div id="envelope-list"></div>
+          </section>
+        </div>
+      </section>
+
+      <section id="month" aria-label="Month" class="sheet wide" hidden>
+        <header>
+          <div><h1 id="month-name"></h1><p id="month-bs" class="quiet"></p></div>
+          <div class="actions">
+            <button type="button" id="month-now">This month</button>
+            <button type="button" id="month-back" aria-label="Earlier month"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m9.8 3.6-4.4 4.4 4.4 4.4"/></svg></button>
+            <button type="button" id="month-on" aria-label="Later month"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m6.2 3.6 4.4 4.4-4.4 4.4"/></svg></button>
+          </div>
+        </header>
+        <dl id="month-facts" class="facts"></dl>
+        <div id="calendar"></div>
+        <div id="insights"></div>
+        <section id="month-review" class="review" aria-label="Look back at the month" hidden></section>
+        <section aria-label="Plan and spending">
+          <table id="compare">
+            <thead><tr><th scope="col">Day-to-day</th><th scope="col">Planned</th><th scope="col">Spent</th><th scope="col">Left</th></tr></thead>
+            <tbody></tbody>
+            <tfoot></tfoot>
+          </table>
+          <p id="compare-note" class="quiet"></p>
+        </section>
+      </section>
+
+      <section id="year" aria-label="Year" class="sheet wide" hidden>
+        <header>
+          <div><h1 id="year-name"></h1><p id="year-words" class="quiet"></p></div>
+          <div class="actions">
+            <button type="button" id="year-back" aria-label="Earlier year"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m9.8 3.6-4.4 4.4 4.4 4.4"/></svg></button>
+            <button type="button" id="year-on" aria-label="Later year"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m6.2 3.6 4.4 4.4-4.4 4.4"/></svg></button>
+          </div>
+        </header>
+        <section aria-label="Every day">
+          <div id="year-box"><div id="year-dots"></div><div id="year-tip" class="tip" hidden></div></div>
+          <p id="year-key" class="key">
+            <span><i class="size small"></i><i class="size"></i><i class="size large"></i>Spent day to day</span>
+            <span><i class="dot mood-1"></i>Rough</span><span><i class="dot mood-2"></i>Low</span><span><i class="dot mood-3"></i>Okay</span><span><i class="dot mood-4"></i>Good</span><span><i class="dot mood-5"></i>Great</span><span><i class="dot"></i>No mood</span>
+          </p>
+        </section>
+        <section aria-label="What goes with your days">
+          <h2>What goes with your good days</h2>
+          <div id="feelings"></div>
+          <div id="verdicts"></div>
+        </section>
+        <section id="year-months" aria-label="Month by month">
+          <h2>Month by month</h2>
+          <div id="trend-charts"></div>
+          <details>
+            <summary>The same as numbers</summary>
+            <table id="trend-table"><thead><tr><th scope="col">Month</th><th scope="col">Came in</th><th scope="col">Spent</th><th scope="col">Kept</th><th scope="col">At hand</th><th scope="col">Usual mood</th></tr></thead><tbody></tbody></table>
+          </details>
+        </section>
+        <section id="year-parts" aria-label="Where it goes">
+          <table id="parts"><thead><tr><th scope="col">Where it goes</th><th scope="col">Month by month</th><th scope="col">Average month</th><th scope="col">Latest month</th></tr></thead><tbody></tbody></table>
+        </section>
+      </section>
+
+      <section id="ahead" aria-label="Ahead" class="sheet wide" hidden>
+        <header>
+          <h1>Ahead</h1>
+          <div id="ahead-range" class="choice" role="group" aria-label="How far"><button type="button" data-days="365">1 year</button><button type="button" data-days="1095">3 years</button><button type="button" data-days="1825">5 years</button></div>
+        </header>
+        <p id="ahead-empty" class="quiet">Once the chat knows what you have, what comes in and what goes out, this page draws the months ahead.</p>
+        <div id="ahead-body">
+          <dl id="ahead-facts" class="facts"></dl>
+          <div id="ahead-chart"></div>
+          <p id="ahead-words"></p>
+          <section aria-label="What if">
+            <h2>What if</h2>
+            <ul id="idea-list"></ul>
+            <p class="quiet">Ask the chat, such as: what if I buy a bike for 300,000 in March? It is drawn above, and nothing is recorded. <button type="button" id="ahead-chat" class="plain">Ask what if</button></p>
+          </section>
+          <section id="ahead-goals" aria-label="Goals on the way" hidden>
+            <h2>Goals on the way</h2>
+            <ul></ul>
+          </section>
+          <p class="quiet">Uses your plan as it is today: bills and income on their dates, and day-to-day spending at your pace of the last 90 days. Prices and pay are assumed to stay the same.</p>
+        </div>
+      </section>
+
+      <section id="journal" aria-label="Journal" hidden>
+        <div class="days">
+          <input id="search" type="search" placeholder="Search words, shops, amounts" aria-label="Search your days and entries" />
+          <div id="day-list"></div>
+          <form id="other-day-form">
+            <input id="other-day" type="date" aria-label="Another day" required />
+            <button type="submit">Open day</button>
+          </form>
+        </div>
+        <div class="sheet">
+          <div id="journal-day"></div>
+          <section id="day-money" aria-label="Money that day"></section>
+        </div>
+      </section>
+
+      <section id="plan" aria-label="Plan" class="sheet wide" hidden>
+        <header><h1>Plan</h1></header>
+        <dl id="plan-facts" class="facts"></dl>
+        <div id="plan-tip"></div>
+        <p id="plan-help" class="quiet">Tell the chat what is new or has changed, and it updates this page. Click anything here to correct it yourself. <button type="button" id="plan-chat" class="plain">Open the chat</button></p>
+        <div id="plan-groups"></div>
+        <section aria-label="Add by hand">
+          <h2>Add by hand</h2>
+          <div id="plan-by-hand" class="actions"></div>
+        </section>
+      </section>
+
+      <section id="advisor" aria-label="Chat" class="sheet" hidden>
+        <header><h1>Tell me what happened</h1><button type="button" id="clear-chat" class="plain">Clear conversation</button></header>
+        <!-- One conversation. It moves to Today while that screen is open. -->
+        <div id="chat">
+        <button type="button" id="whole-chat" class="plain">See the whole conversation</button>
+        <div id="thread" role="log" aria-label="Conversation"></div>
+        <form id="ask">
+          <div class="actions">
+            <button type="button" data-ask="Review this month so far. What does my spending say, and what is the one change that would help most?">Review my month</button>
+            <button type="button" data-ask="Review my whole plan. What is going well, what are the biggest risks, and what are the three things I should do first?">Review my plan</button>
+            <button type="button" data-ask="Look at what I marked worth it and not worth it. What patterns do you see, and what would you suggest?">What was worth it?</button>
+          </div>
+          <div class="composer">
+            <div id="attached" hidden></div>
+            <textarea id="question" rows="3" aria-label="Tell the chat about your money, or ask" placeholder="Lunch 12 from my wallet, or: what can I spend this week?"></textarea>
+            <div>
+              <button type="button" id="statement" class="plain"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m13 7.4-5.2 5.2a3.1 3.1 0 0 1-4.4-4.4l5.5-5.5a2.1 2.1 0 0 1 3 3l-5.4 5.4a1 1 0 0 1-1.5-1.5l4.8-4.8"/></svg>Receipt or statement</button>
+              <button type="submit" class="primary">Send</button>
+            </div>
+          </div>
+          <label class="check"><input id="share-journal" type="checkbox" /> Include my journal from the last 30 days</label>
+          <p id="privacy" class="quiet"></p>
+        </form>
+        <input id="statement-file" type="file" accept=".pdf,.csv,.tsv,.txt,.ofx,.qfx,.qif,image/*" hidden />
+        </div>
+      </section>
+
+      <section id="welcome" aria-label="Welcome" class="sheet" hidden>
+        <header><h1>Welcome to Daysworth</h1></header>
+        <p>Two things first. After that you tell the chat about your money in your own words, and it fills in the rest.</p>
+        <form id="welcome-form" class="form">
+          <label>Your currency <select name="currency" required><option value="">Choose your currency</option></select></label>
+          <label>AI for the chat <select name="provider"></select></label>
+          <p id="welcome-help" class="quiet"></p>
+          <div id="welcome-account" class="actions"></div>
+          <div class="actions">
+            <button type="submit" class="primary">Start</button>
+            <span id="welcome-status" role="status"></span>
+          </div>
+        </form>
+        <p class="quiet">Your entries are kept on this computer. Each message goes to the AI you pick, with your figures. You can change both choices in Settings.</p>
+      </section>
+
+      <section id="locked" aria-label="Locked" class="sheet" hidden>
+        <header><h1>Daysworth is locked</h1></header>
+        <p>Your money and your journal stay out of sight until you unlock them.</p>
+        <div class="actions"><button type="button" id="unlock" class="primary">Unlock</button><span id="lock-status" role="status"></span></div>
+      </section>
+
+      <section id="settings" aria-label="Settings" class="sheet" hidden>
+        <header><h1>Settings</h1></header>
+        <form id="settings-form" class="form">
+          <label>Currency <select name="currency" aria-describedby="currency-help"></select></label>
+          <p id="currency-help" class="quiet">Changes the symbol only. Amounts are not converted.</p>
+          <label>AI for the chat
+            <select name="provider">
+              <option value="claude">Claude Code</option>
+              <option value="codex">Codex</option>
+              <option value="custom">Custom endpoint</option>
+            </select>
+          </label>
+          <p id="provider-help" class="quiet"></p>
+          <div id="account" class="actions"></div>
+          <fieldset id="endpoint">
+            <legend>Custom endpoint</legend>
+            <label>Address <input name="endpointUrl" type="url" placeholder="http://localhost:11434/v1" autocomplete="off" /></label>
+            <label>API key <input name="key" type="password" autocomplete="off" /></label>
+            <p id="key-status" class="quiet"></p>
+            <button type="button" id="remove-key" hidden>Remove saved key</button>
+          </fieldset>
+          <label id="model-list">Model <select name="model" aria-describedby="model-help"></select></label>
+          <label id="model-name" hidden>Model name <input name="endpointModel" placeholder="llama3.2" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="model-help" /></label>
+          <p id="model-help" class="quiet" role="status"></p>
+          <div class="actions">
+            <button type="submit" class="primary">Save settings</button>
+            <span id="settings-status" role="status"></span>
+          </div>
+        </form>
+        <form id="app-form" class="form" aria-labelledby="app-title">
+          <h2 id="app-title">This app</h2>
+          <label>Look <select name="theme"><option value="light">Light</option><option value="dark">Dark</option><option value="auto">Same as this computer</option></select></label>
+          <label>Quick add keys <select name="quickKeys" aria-describedby="keys-help"></select></label>
+          <p id="keys-help" class="quiet"></p>
+          <label>Hours worked a week <input name="workHours" type="number" min="1" max="112" step="any" required aria-describedby="hours-help" /></label>
+          <p id="hours-help" class="quiet">Used to say how long a price takes you to earn.</p>
+          <label>Nepali dates <span><input name="bikramSambat" type="checkbox" /> Show Bikram Sambat dates beside the others</span></label>
+          <label>Bill reminders <span><input name="remind" type="checkbox" /> The day before a bill is due, and on the day</span></label>
+          <p id="remind-help" class="quiet bad" hidden></p>
+          <label id="lock-row">Lock <span><input name="lock" type="checkbox" aria-describedby="lock-help" /> Ask for Touch ID or your password</span></label>
+          <p id="lock-help" class="quiet">Asks on opening, and after five minutes behind other apps. It keeps people out of the app. The file on disk is not encrypted.</p>
+          <div class="row"><span>Backup</span><div class="actions"><button type="button" id="back-up">Back up to a file</button><button type="button" id="restore">Restore from a backup</button></div></div>
+          <p class="quiet">One file with everything in it, photos too. It is not encrypted, so keep it somewhere safe. Restoring replaces what is here, and keeps a copy of it first.</p>
+          <p id="app-status" class="quiet" role="status"></p>
+        </form>
+      </section>
+    </main>
+
+    <div id="undo" role="status"></div>
+
+    <dialog id="photo" aria-label="Photo">
+      <img alt="" />
+      <form method="dialog" class="actions">
+        <button type="submit" class="primary">Close</button>
+        <span class="quiet">Deleting removes the app's copy. Your original stays where it is.</span>
+        <button type="button" id="photo-delete" class="plain danger">Delete photo</button>
+      </form>
+    </dialog>
+
+    <dialog id="editor" aria-labelledby="editor-title">
+      <form method="dialog">
+        <h2 id="editor-title"></h2>
+        <div id="editor-fields"></div>
+        <p id="editor-error" role="alert"></p>
+        <div class="actions">
+          <button type="submit" class="primary" value="save">Save</button>
+          <button type="submit" value="cancel" formnovalidate>Cancel</button>
+          <button type="button" id="editor-delete" class="plain danger">Delete</button>
+        </div>
+      </form>
+    </dialog>
+  </body>
+</html>

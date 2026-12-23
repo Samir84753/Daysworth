@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Quick add</title>
+    <link rel="stylesheet" href="/src/styles.css" />
+    <script type="module" src="/src/quick.ts"></script>
+  </head>
+  <body class="quick">
+    <main aria-label="Quick add">
+      <form>
+        <input name="text" aria-label="What happened?" placeholder="20 for tea, or: what can I spend this week?" autocomplete="off" required />
+      </form>
+      <div id="answer" role="status" hidden></div>
+    </main>
+  </body>
+</html>
